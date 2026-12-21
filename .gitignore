@@ -1,0 +1,28 @@
+# PlatformIO / build
+.pio/
+.vscode/.browse.c_cpp.db*
+compile_commands.json
+build/
+*.o
+*.elf
+*.bin
+*.map
+*.hex
+
+# Secrets
+.env*
+*.env
+secrets.h
+*secret*
+credentials*
+*.pem
+*.key
+
+# Temp / editor
+*~
+*.tmp
+*.swp
+*.bak
+__pycache__/
+*.pyc
+.DS_Store
