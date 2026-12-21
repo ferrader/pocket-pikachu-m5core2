@@ -10,5 +10,5 @@ void onEvent(Ev e);
 void onStep();             // un pas détecté (podomètre ou simulation)
 void startClockSetting();
 const char* statusName();  // pour le débogage série
-bool isRinging();          // V8 : alarme en train de sonner (pas d'assombrissement / light sleep)
+bool isRinging();          // alarme en train de sonner (pas d'assombrissement / light sleep)
 }

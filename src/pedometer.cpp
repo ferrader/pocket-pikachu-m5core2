@@ -7,7 +7,7 @@ namespace pedometer {
 namespace {
 bool ok = false, firstRead = true;
 uint32_t lastSample = 0, lastStep = 0;
-uint32_t period = IMU_PERIOD_MS;   // V8 : cadence courante
+uint32_t period = IMU_PERIOD_MS;   // cadence courante
 }
 
 void begin() { ok = M5.Imu.isEnabled(); }

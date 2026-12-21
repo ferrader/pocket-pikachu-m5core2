@@ -69,8 +69,8 @@ uint8_t setSel = 1;            // 0 reset, 1 diffLevel, 2 relDrop, 3 son, 4 lumi
 constexpr uint8_t SET_SOUND = 3;
 constexpr uint8_t SET_BRIGHT = 4;
 constexpr uint8_t SET_LIMIT = 5;
-constexpr uint8_t SET_ECO = 6;        // V8 : économie d'énergie ON / OFF
-constexpr uint8_t SET_THEME = 7;      // V8 : thème de couleurs Color / Dark
+constexpr uint8_t SET_ECO = 6;        // économie d'énergie ON / OFF
+constexpr uint8_t SET_THEME = 7;      // thème de couleurs Color / Dark
 constexpr uint8_t SET_RESETALL = 8;   // dernière page des réglages : effacement complet de la partie
 constexpr uint8_t SET_LAST = SET_RESETALL;
 bool resetAllConfirm = false;         // page RESET ALL : 1er B -> « SURE? », 2e B -> efface
@@ -149,7 +149,7 @@ void vibrate(uint32_t ms) {
 }
 // Bip court non bloquant : M5.Speaker.tone() rend la main immédiatement (lecture gérée
 // par la tâche audio de M5Unified) ; un nouveau bip remplace le précédent.
-// V7 : passe par power::tone(), qui rallume l'ampli s'il a été coupé entre deux bips.
+// Passe par power::tone(), qui rallume l'ampli s'il a été coupé entre deux bips.
 // Volume réglé par la page SOUND (D.vol, appliqué par applyVolume()) ; à 0 % aucun bip n'est
 // joué (silence total). Le vibreur n'est pas concerné.
 void beep(uint16_t freq = BEEP_FREQ_HZ) {
@@ -312,7 +312,6 @@ void drawGift() {
 }
 
 void showStepsCounter() { lcd::setSteps(D.steps); }
-// V8 : délai propre au mode ÉCO (ECO_SCREEN_OFF_MS), SCREEN_OFF_MS sinon.
 void armScreenOff() { offAt = millis() + (D.eco ? ECO_SCREEN_OFF_MS : SCREEN_OFF_MS); }
 
 // ------------------------------------------------------------------ déclarations
@@ -1045,7 +1044,7 @@ uint32_t lastAlarmMinute = 0;     // minute (epoch/60) du dernier déclenchement
 
 void stopRinging() {
   ringing = false;
-  power::stopSound();   // V7 : sans relancer l'ampli s'il est déjà coupé
+  power::stopSound();   // sans relancer l'ampli s'il est déjà coupé
 }
 void wake();
 void alarmLoop() {
@@ -1074,7 +1073,7 @@ void alarmLoop() {
   if (ringBeeps < ALARM_BEEPS && inPeriod >= ringBeeps * ALARM_BEEP_GAP_MS) {
     ringBeeps++;
     // Même règle que beep() : volume de la page SOUND, rien à 0 % (la vibration reste).
-    // V7 : power::tone() rallume l'ampli avant le bip (wake() a déjà remis le CPU à 240 MHz).
+    // power::tone() rallume l'ampli avant le bip (wake() a déjà remis le CPU à CPU_MHZ_ACTIVE).
     if (D.vol > 0) power::tone(ALARM_BEEP_HZ, ALARM_BEEP_MS);
   }
 }
@@ -1234,7 +1233,7 @@ void reelTick(int r) {
     uint8_t s = reelSym(r);
     bool ok = x.stop && (x.forced < 0 || x.forced == s);
     if (ok && r == 2) {
-      // Rouleau 3 : attend l'arrêt effectif des rouleaux 1 et 2 (voir rapport), et refuse un
+      // Rouleau 3 : attend l'arrêt effectif des rouleaux 1 et 2, et refuse un
       // second 777 tant que le cookie has_win_777 est actif.
       ok = !R[0].run && !R[1].run &&
            !(win777Active() && s == SYM_SEVEN && reelSym(0) == SYM_SEVEN && reelSym(1) == SYM_SEVEN);
@@ -1568,7 +1567,7 @@ void onBLong() {   // bouton STATE de l'original (amitié + total des pas)
   } else if (mode == Mode::ALARM) {
     startAlarmSetting();
   } else if (mode == Mode::END) {
-    restartTamagotchi();   // fin de partie : appui long sur B = nouvelle partie (avant : écran bloqué)
+    restartTamagotchi();   // fin de partie : appui long sur B = nouvelle partie
   }
 }
 
@@ -1675,7 +1674,7 @@ void onEvent(Ev e) {
   // Sonnerie en cours : n'importe quel bouton / appui tactile l'arrête, sans autre action.
   if (ringing) { stopRinging(); if (offAt) armScreenOff(); return; }
   beep();   // bip à chaque appui de bouton (STEP_SIM / RESET exclus ci-dessus)
-  // V8 (mode ÉCO) : chaque appui repousse l'extinction déjà armée, pour que l'écran ne
+  // Mode ÉCO : chaque appui repousse l'extinction déjà armée, pour que l'écran ne
   // s'éteigne pas pendant qu'on s'en sert. Les modes qui désarment l'extinction (jeu,
   // cadeau, réglages d'heure...) le font ensuite dans leur gestionnaire.
   if (D.eco && offAt) armScreenOff();

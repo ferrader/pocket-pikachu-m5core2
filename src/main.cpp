@@ -14,7 +14,7 @@
 //   s        : un pas          w : 25 pas espacés de 300 ms (marche)
 //   a b c    : boutons A/B/C   A B C : appuis longs
 //   t1830    : règle l'heure à 18:30
-//   d        : état courant    r : RESET (comme le bouton reset)
+//   d        : état courant    r : RESET (comme le combo A + C)
 static uint16_t simSteps = 0;
 static uint32_t simNext = 0;
 
@@ -61,32 +61,32 @@ static void serialConsole() {
 void setup() {
   auto cfg = M5.config();
   cfg.serial_baudrate = 115200;
-  cfg.internal_spk = true;    // haut-parleur interne (bips)
+  cfg.internal_spk = true;
   M5.begin(cfg);
   M5.Speaker.setVolume(SPEAKER_VOLUME);
   storage::begin();
-  lcd::setDarkTheme(storage::d.darkTheme);   // V8 : thème choisi (page THEME) avant le 1er dessin
+  lcd::setDarkTheme(storage::d.darkTheme);   // thème appliqué avant le 1er dessin
   lcd::begin();
   rtc::begin();
   pedometer::begin();
   input::begin();
-  power::begin();   // V7 : CPU à 240 MHz, repère la broche INT du tactile
+  power::begin();
   pet::begin(rtc::wasInvalid());
 }
 
-static uint32_t lastActivity = 0;   // V8 : dernier contact (doigt / évènement)
+static uint32_t lastActivity = 0;   // dernier contact (doigt / évènement)
 
 void loop() {
-  const bool eco = storage::d.eco;   // V8 : page ECO des réglages
-  // V8 : thème de couleurs (page THEME), bascule immédiate (redessin complet) ; podomètre à
-  // 50 Hz écran éteint en mode ÉCO (moins de réveils du light sleep).
+  const bool eco = storage::d.eco;
+  // Thème : bascule immédiate (redessin complet). Podomètre à 50 Hz écran éteint en mode ÉCO
+  // (moins de réveils du light sleep).
   lcd::setDarkTheme(storage::d.darkTheme);
   pedometer::setSlow(eco && lcd::isAsleep());
-  // V7 : écran en veille, M5.update() (lecture I2C du tactile) n'est fait que toutes les
+  // Écran en veille, M5.update() (lecture I2C du tactile) n'est fait que toutes les
   // INPUT_SLEEP_POLL_MS, ou tout de suite si un doigt est posé (broche INT du tactile) :
   // aucun appui de réveil n'est perdu. M5.update() et input::update() vont toujours
   // ensemble, sinon un même clic serait compté plusieurs fois.
-  // V8 (ÉCO) : écran allumé, lecture toutes les ECO_INPUT_POLL_MS (même règle d'immédiateté).
+  // Mode ÉCO : écran allumé, lecture toutes les ECO_INPUT_POLL_MS (même règle d'immédiateté).
   const bool readInputs = power::inputDue(lcd::isAsleep(), eco);
   if (readInputs) M5.update();
   rtc::loop();        // RTC relue chaque seconde, quelle que soit la fréquence CPU
@@ -96,7 +96,7 @@ void loop() {
   // traité par tour : pas de boucle qui pourrait ne jamais se terminer. La file interne
   // (8 places) se vide au fil des tours suivants.
   if (readInputs) input::update();
-  // V8 : activité = doigt posé (écran ou boutons A/B/C), évènement en file (console série
+  // Activité = doigt posé (écran ou boutons A/B/C), évènement en file (console série
   // comprise). Écran éteint ou alarme qui sonne : le compteur repart, pour qu'un réveil
   // commence toujours en pleine luminosité. Le contact rétablit la luminosité AVANT de
   // traiter l'évènement, qui est ensuite traité normalement (rien n'est avalé).
@@ -112,18 +112,18 @@ void loop() {
 
   pet::loop();        // alarme vérifiée ici à chaque tour, écran allumé ou non
   storage::loop();
-  power::loop();      // V7 : coupe l'ampli après SPK_IDLE_OFF_MS de silence
+  power::loop();
 
-  // V8 (ÉCO) : écran allumé sans contact depuis ECO_DIM_AFTER_MS -> luminosité réduite.
+  // Mode ÉCO : écran allumé sans contact depuis ECO_DIM_AFTER_MS -> luminosité réduite.
   if (eco && !lcd::isAsleep() && !lcd::isDimmed() && millis() - lastActivity >= ECO_DIM_AFTER_MS)
     lcd::setDimmed(true);
 
-  // V7 : 80 MHz tant que l'écran est en veille, CPU_MHZ_ACTIVE sinon (le réveil remonte déjà
+  // CPU_MHZ_SLEEP tant que l'écran est en veille, CPU_MHZ_ACTIVE sinon (le réveil remonte déjà
   // la fréquence dans lcd::setBacklight(true), avant tout redessin ou bip).
-  // V8 (ÉCO) : 80 MHz aussi pendant l'assombrissement (personne n'interagit).
+  // Mode ÉCO : CPU_MHZ_SLEEP aussi pendant l'assombrissement (personne n'interagit).
   power::setLowPower(lcd::isAsleep() || (eco && lcd::isDimmed()));
 
-  // Pause de fin de boucle : V7 delay(1) ; ÉCO : light sleep (écran éteint, ou allumé si
+  // Pause de fin de boucle : delay(1) hors ÉCO ; ÉCO : light sleep (écran éteint, ou allumé si
   // ECO_LIGHT_SLEEP_SCREEN_ON) quand rien n'est en cours (pas simulés, console, appui, alarme),
   // sinon delay. Voir power::idle().
   const bool lightSleepOk = !pet::isRinging() && !input::busy() &&

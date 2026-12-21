@@ -80,8 +80,8 @@ A long press on B from the pet shows the **STATE** screen (friendship + total st
 
 ### Vibration
 - Core2 vibration motor driven by `M5.Power.setVibration()`, non-blocking, capped at 1 s:
-  200 ms on hatching, 1 s on reset, 400 ms per alarm pattern. Retried after 50 ms if the
-  I2C write fails.
+  200 ms on hatching, 1 s on reset, 400 ms per alarm pattern. If switching the motor off
+  fails (I2C write), it is retried every 50 ms.
 
 ### Display (`src/display.cpp`)
 - 1-bit frame buffer of the 36 × 30 grid; only the modified cells are redrawn.
@@ -114,7 +114,8 @@ A long press on B from the pet shows the **STATE** screen (friendship + total st
     most (`ECO_SLEEP_MAX_MS`), only if the GPIO wake-up could be configured, the device is
     on battery (no VBUS, read on the AXP192 every 2 s), no sound is playing, no finger is
     present, the alarm is not ringing, no input event or serial data is pending and no
-    simulated walk is running; otherwise a short `delay()` (5 ms with the screen on);
+    simulated walk is running. Otherwise a short `delay()`: 1 ms (screen off) or 5 ms
+    (screen on) when USB power, sound or a finger blocks the sleep, 5 ms in the other cases;
   - wake-up by timer or by the touch INT pin (low level).
 - No deep sleep (the pedometer and the alarm run continuously) [V].
 - Outside ECO mode: no light sleep, `delay(1)` at the end of each loop [V].
@@ -181,7 +182,7 @@ from M5Unified / M5GFX's Core2 board definition and are not listed here.
    git clone https://github.com/ferrader/pocket-pikachu-m5core2.git
    cd pocket-pikachu-m5core2
    ```
-   [H] This is the intended GitHub repository; check that it contains this V8 version.
+   [H] This is the intended GitHub repository; check that it contains this version.
 3. Build (downloads the espressif32 platform and M5Unified on the first run):
    ```bash
    pio run
@@ -280,10 +281,6 @@ sleep).
   (it only runs on battery). To be confirmed on the actual board revision.
 - **Hardware names** (ILI9342C, FT6336, MPU6886, BM8563, AXP192) and the GPIO39 = touch INT
   mapping: taken from code comments; the code itself goes through the M5Unified abstractions.
-- **Outdated comments** [V]: some V7 comments are still in the code. `src/power.h`,
-  `src/main.cpp`, `src/display.cpp` and `src/pet.cpp` mention 240 MHz, and `src/power.h`
-  and the V7 block of `src/config.h` say there is no light sleep, whereas `CPU_MHZ_ACTIVE`
-  is 160 MHz and ECO mode uses light sleep. The code is what this README describes.
 - **ECO screen-off delay** [V]: `ECO_SCREEN_OFF_MS` and `SCREEN_OFF_MS` are both 30 s, so
   ECO mode does not change the length of the delay. It only changes when the delay restarts:
   in ECO mode every press restarts it.

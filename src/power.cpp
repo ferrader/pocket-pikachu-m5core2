@@ -13,7 +13,7 @@ uint32_t lastInputAt = 0;     // dernière lecture des entrées (millis)
 bool touchIntOk = false;      // broche INT du tactile utilisable (Core2 : GPIO39)
 uint32_t soundEndAt = 0;      // fin prévue du dernier bip (millis)
 
-// V8 : light sleep
+// Light sleep
 bool wakeGpioOk = false;      // réveil par la broche INT du tactile configuré
 bool vbusCached = true;       // USB présent (relu toutes les ECO_VBUS_CHECK_MS)
 uint32_t vbusReadAt = 0;
@@ -50,7 +50,7 @@ void begin() {
   // accès registre, sans I2C : on s'en sert pour ne rater aucun appui pendant la veille.
   touchIntOk = (M5.getBoard() == m5::board_t::board_M5StackCore2) && M5.Touch.isEnabled();
   setLowPower(false);
-  // V8 : source de réveil du light sleep = INT du tactile au niveau bas (doigt posé sur
+  // Source de réveil du light sleep = INT du tactile au niveau bas (doigt posé sur
   // l'écran ou sur un des 3 boutons tactiles). Seul le type d'interruption de la broche
   // change ; aucune ISR n'est activée, gpio_get_level() inchangé. Pas de bouton BOOT
   // accessible sur le Core2 (le bouton d'alimentation est géré par l'AXP192).
@@ -75,7 +75,7 @@ bool touchIntActive() { return touchIntOk && gpio_get_level(GPIO_NUM_39) == 0; }
 
 bool inputDue(bool screenAsleep, bool eco) {
   const uint32_t now = millis();
-  if (!screenAsleep && !eco) { lastInputAt = now; return true; }   // V7 : chaque tour
+  if (!screenAsleep && !eco) { lastInputAt = now; return true; }
   // Doigt posé (INT à 0) : lecture immédiate et à chaque tour tant que le doigt reste,
   // pour que M5Unified voie l'appui ET le relâchement (clic / appui long / glissé).
   if (touchIntActive()) { lastInputAt = now; return true; }
@@ -86,9 +86,10 @@ bool inputDue(bool screenAsleep, bool eco) {
 }
 
 void idle(bool eco, bool lightSleepOk, bool screenAsleep) {
-  if (!eco) { delay(1); return; }   // V7
+  if (!eco) { delay(1); return; }
   // Pause quand le matériel empêche le light sleep (USB, son, contact) : delay(1) écran éteint
   // (cadence du podomètre et des entrées préservée), delay(ECO_LOOP_MS) écran allumé.
+  // Light sleep refusé par l'appelant ou désactivé : delay(ECO_LOOP_MS).
   const uint32_t fallbackMs = screenAsleep ? 1 : ECO_LOOP_MS;
   const bool allowed = ECO_LIGHT_SLEEP && wakeGpioOk && (screenAsleep || ECO_LIGHT_SLEEP_SCREEN_ON);
   if (!lightSleepOk || !allowed) { delay(ECO_LOOP_MS); return; }
@@ -108,8 +109,7 @@ uint32_t lightSleepMs() { return (uint32_t)(lsUs / 1000ULL); }
 void tone(uint16_t freq, uint32_t ms) {
   if (!M5.Speaker.isEnabled()) return;
   // Ampli coupé entre les bips : begin() rallume l'ampli (AXP192 GPIO2 = SPK_EN sur le
-  // Core2) et relance l'I2S. tone() le ferait aussi tout seul, mais l'appel explicite
-  // rend l'intention claire. Le volume (setVolume) est conservé par M5Unified.
+  // Core2) et relance l'I2S. Le volume (setVolume) est conservé par M5Unified.
   if (!M5.Speaker.isRunning()) M5.Speaker.begin();
   M5.Speaker.tone(freq, ms);
   soundEndAt = millis() + ms;

@@ -29,7 +29,7 @@ void inject(Ev e) { push(e); }
 // Lit l'état des boutons et du tactile UNE seule fois par tour de loop().
 // Les accesseurs wasClicked()/wasHold()/wasFlicked() de M5Unified sont const : ils restent
 // vrais jusqu'au prochain M5.update(). On les copie donc dans des variables locales ici, et
-// poll() se contente de dépiler (avant, poll() les relisait à chaque appel -> boucle infinie).
+// poll() se contente de dépiler (les relire à chaque appel ferait boucler indéfiniment).
 void update() {
   const bool aPressed = M5.BtnA.isPressed(), cPressed = M5.BtnC.isPressed();
   const bool aClick = M5.BtnA.wasClicked(), bClick = M5.BtnB.wasClicked(), cClick = M5.BtnC.wasClicked();

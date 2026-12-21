@@ -44,21 +44,19 @@ static constexpr float    STEP_THRESHOLD_G = 3.0f / 9.81f;
 static constexpr uint32_t STEP_DELAY_MS    = 250;
 static constexpr uint32_t IMU_PERIOD_MS    = 10;    // 100 Hz
 
-
-// ---- Économie de batterie (V7) ----
+// ---- Économie de batterie ----
 // Écran en veille : processeur ralenti et entrées lues moins souvent ; tout revient à la
-// normale au réveil. Pas de light sleep / deep sleep (podomètre et alarme continus).
-// V8 (optimisation reprise du projet Waveshare) : 160 MHz au lieu de 240 MHz écran allumé.
+// normale au réveil. Pas de deep sleep (podomètre et alarme continus).
 // Le bus APB reste à 80 MHz : SPI de l'écran ILI9342C, I2C (MPU6886, BM8563, AXP192, FT6336)
-// et I2S du haut-parleur gardent leurs horloges. Remettre 240 si le jeu semble ralenti.
-static constexpr uint32_t CPU_MHZ_ACTIVE      = 160;   // écran allumé (V7 : 240)
+// et I2S du haut-parleur gardent leurs horloges.
+static constexpr uint32_t CPU_MHZ_ACTIVE      = 160;   // écran allumé
 static constexpr uint32_t CPU_MHZ_SLEEP       = 80;    // écran en veille (APB inchangé à 80 MHz)
 static constexpr uint32_t INPUT_SLEEP_POLL_MS = 50;    // lecture boutons / tactile en veille
                                                        // (immédiate dès qu'un doigt est posé)
 static constexpr uint32_t SPK_IDLE_OFF_MS     = 2000;  // ampli coupé après 2 s sans bip
 
-// ---- Mode ÉCO (V8, page ECO des réglages, activé par défaut) ----
-// Repris du projet Waveshare AMOLED et adapté au Core2. ECO OFF = comportement V7 ci-dessus.
+// ---- Mode ÉCO (page ECO des réglages, activé par défaut) ----
+// ECO OFF : entrées lues à chaque tour écran allumé, delay(1) en fin de boucle, pas de light sleep.
 // ECO ON ajoute :
 //  - luminosité réduite après ECO_DIM_AFTER_MS sans toucher l'écran (ni les boutons tactiles
 //    A/B/C) ; rétablie au premier contact (l'appui est traité normalement) ; CPU à
@@ -86,7 +84,7 @@ static constexpr bool     ECO_LIGHT_SLEEP_SCREEN_ON = true;
 // l'anti-rebond est de 250 ms : 20 ms d'écart suffisent. IMU_PERIOD_MS pour revenir à 100 Hz.
 static constexpr uint32_t ECO_IMU_SLEEP_PERIOD_MS = 20;
 
-// ---- Thème de couleurs (V8, page THEME des réglages) ----
+// ---- Thème de couleurs (page THEME des réglages) ----
 // « Color » = COL_* ci-dessus (vert LCD d'origine), « Dark » = DARK_* (fond noir, pixels
 // allumés en vert LCD, pixels éteints en fantôme presque noir). Dark par défaut
 // (PetData::darkTheme). NB : sur l'écran LCD rétroéclairé du Core2, contrairement à l'AMOLED,

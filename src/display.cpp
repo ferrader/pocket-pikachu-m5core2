@@ -12,7 +12,7 @@ bool fullRedraw = true;
 int8_t menuSel = -1, menuShown = -2;
 bool menuAll = false, menuAllShown = false;
 int32_t steps = -1, stepsShown = -2;
-// V8 : date de l'écran horloge (vide = masquée) ; dateShown = ce qui est réellement à l'écran.
+// Date de l'écran horloge (vide = masquée) ; dateShown = ce qui est réellement à l'écran.
 char date[16] = "", dateShown[16] = "";
 M5Canvas stepCanvas(&M5.Display);
 
@@ -20,7 +20,6 @@ M5Canvas stepCanvas(&M5.Display);
 // Lu au plus toutes les BATT_PERIOD_MS ; redessiné seulement si la valeur change.
 static constexpr uint32_t BATT_PERIOD_MS = 10000;
 static constexpr int BATT_ZONE = 64;     // largeur (portrait) / hauteur (paysage) réservée en bout de marge
-                                         // (60 -> 64 : "100%" fait 60 px en taille 2,5)
 int32_t batt = -1, battShown = -2;
 uint32_t battReadAt = 0;
 bool battRead = false;
@@ -29,7 +28,7 @@ M5Canvas battCanvas(&M5.Display);
 // (s'éloigne du bord droit de l'écran). Reste dans les zones effacées.
 static constexpr int STRIP_TEXT_INSET = 1;
 // Taille du texte pas + batterie (police GLCD 6x8) : 2,25, soit des cellules de 18 px de haut
-// et 13,5 px de large par caractère (était 2,5 : 20 px x 15 px).
+// et 13,5 px de large par caractère.
 static constexpr float STRIP_TEXT_SIZE = 2.25f;
 static constexpr int STRIP_TEXT_H = 18;   // hauteur des sprites = 8 * STRIP_TEXT_SIZE
 // Texte descendu de 3 px à l'intérieur des sprites (la position des sprites ne change pas)
@@ -38,7 +37,7 @@ static constexpr int STRIP_TEXT_DY = 3;
 // Le sprite battCanvas (dessin + effacement par fillSprite) est poussé à ce y décalé.
 static constexpr int BATT_Y_SHIFT = -1;
 // Décalage horizontal (px, négatif = vers la gauche) du pourcentage de batterie en portrait.
-// +1 avec BATT_ZONE = 64 : centre x = 240 - 32 - 1 + 1 = 208, identique à avant l'agrandissement.
+// +1 avec BATT_ZONE = 64 : centre x = 240 - 32 - 1 + 1 = 208.
 static constexpr int BATT_X_SHIFT = 1;
 
 // Veille de l'écran : rétroéclairage coupé (AXP) + contrôleur LCD en SLPIN.
@@ -47,12 +46,12 @@ static constexpr int BATT_X_SHIFT = 1;
 bool wantSleep = false;       // demandé par setBacklight(false)
 bool asleep = false;          // écran effectivement en veille
 uint8_t savedBright = BRIGHT_ON;   // luminosité active / à restaurer au réveil (setBrightness)
-bool dimmed = false;               // V8 : assombri par le mode ÉCO
+bool dimmed = false;               // assombri par le mode ÉCO
 // Luminosité réellement envoyée à l'écran (allumé) : réglage, ou niveau assombri.
 uint8_t effectiveBright() { return (dimmed && savedBright > ECO_DIM_BRIGHT) ? ECO_DIM_BRIGHT : savedBright; }
 uint32_t sleptAt = 0;
 
-// V8 : palette courante (Color = palette d'origine, Dark = fond noir), page THEME.
+// Palette courante (Color = palette d'origine, Dark = fond noir), page THEME.
 bool dark = false;
 uint16_t colBg = COL_BG, colOn = COL_PIX_ON, colOff = COL_PIX_OFF;
 bool bgDirty = false;   // fond entier (interstices des cellules, marges) à repeindre
@@ -159,7 +158,7 @@ void drawBattery() {
   }
 }
 
-// V8 : zone de la date = DATE_ROWS premières lignes de la grille (libres sur l'écran horloge).
+// Zone de la date = DATE_ROWS premières lignes de la grille (libres sur l'écran horloge).
 // Même rendu que les chiffres de l'heure : glyphes 4 x 5 lus dans les images d'origine des
 // minutes (A_CLOCK_MINUTESUNIT, colonnes 17-20, lignes 5-9), « / » de 2 x 5 dans le même
 // style. « jj/mm/aa » = 6 x 4 + 2 x 2 + 7 écarts = 35 colonnes <= 36 : la date est posée
@@ -224,7 +223,7 @@ void pollBattery() {
 
 void begin() {
   M5.Display.setBrightness(BRIGHT_ON);
-  M5.Display.setRotation(LCD_ROTATION);  // était 1 ; quart de tour anti-horaire -> (1 + 3) % 4 = 0
+  M5.Display.setRotation(LCD_ROTATION);
   computeLayout();
   M5.Display.fillScreen(colBg);
   stepCanvas.setColorDepth(16);
@@ -259,7 +258,7 @@ void present() {
   if (asleep) return;   // rien à dessiner écran éteint ; tout est redessiné au réveil
   M5.Display.startWrite();
   // Changement de thème : fond entier repeint (interstices entre les cellules compris). Au
-  // simple réveil, la GRAM du LCD contient déjà le bon fond : pas de fillScreen (V7).
+  // simple réveil, la GRAM du LCD contient déjà le bon fond : pas de fillScreen.
   if (bgDirty) { M5.Display.fillScreen(colBg); bgDirty = false; fullRedraw = true; }
   const bool dateOn = date[0] != 0;
   const bool dateDirty = fullRedraw || strcmp(date, dateShown) != 0;
@@ -297,7 +296,6 @@ void present() {
   M5.Display.endWrite();
 
   if (wantSleep) {
-    // savedBright n'est plus relu ici : c'est le niveau choisi via setBrightness()
     M5.Display.sleep();   // M5GFX : setBrightness(0) du panneau (coupe DC3/BLDO1) + SLPIN
     asleep = true;
     sleptAt = millis();
@@ -308,7 +306,7 @@ void setBacklight(bool on) {
   if (!on) { wantSleep = true; return; }   // extinction effective au prochain present()
   wantSleep = false;
   if (!asleep) return;
-  // V7 : processeur remis à 240 MHz dès le réveil, avant le redessin complet et avant
+  // Processeur remis à CPU_MHZ_ACTIVE dès le réveil, avant le redessin complet et avant
   // un éventuel bip d'alarme joué dans le même tour de loop().
   power::setLowPower(false);
   // ILI9342 : 120 ms minimum entre SLPIN et SLPOUT (réveil juste après l'extinction)
@@ -316,12 +314,12 @@ void setBacklight(bool on) {
   if (dt < 120) delay(120 - dt);
   M5.Display.wakeup();   // SLPOUT
   delay(5);              // 5 ms après SLPOUT avant toute autre commande (datasheet)
-  dimmed = false;        // V8 : réveil en pleine luminosité choisie
+  dimmed = false;        // réveil en pleine luminosité choisie
   M5.Display.setBrightness(savedBright);   // niveau choisi dans les réglages (setBrightness)
   asleep = false;
   fullRedraw = true;     // la mémoire du LCD n'a pas été mise à jour pendant la veille
 }
-bool isAsleep() { return asleep; }   // V7 : écran effectivement en veille
+bool isAsleep() { return asleep; }
 void setMenu(int8_t sel, bool allOn) { menuSel = sel; menuAll = allOn; }
 void setSteps(int32_t s) { steps = s; }
 void setBrightness(uint8_t v) {
