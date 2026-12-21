@@ -272,24 +272,20 @@ sleep).
 
 ## Points to check
 
-- **Serial port name**: `/dev/ttyACM0` vs `/dev/ttyUSB0` (see [Serial port](#serial-port)).
-- **Library and platform versions**: neither `espressif32` nor `M5Unified` is pinned in
-  `platformio.ini`; a future release could change the behaviour.
-- **AXP192 vs AXP2101** [H]: `src/power.cpp` reads USB presence with
-  `M5.Power.Axp192.isVBUS()` whenever the board is detected as a Core2. On a Core2 revision
-  fitted with an AXP2101 this call may not be valid, which would affect the ECO light sleep
-  (it only runs on battery). To be confirmed on the actual board revision.
-- **Hardware names** (ILI9342C, FT6336, MPU6886, BM8563, AXP192) and the GPIO39 = touch INT
-  mapping: taken from code comments; the code itself goes through the M5Unified abstractions.
-- **ECO screen-off delay** [V]: `ECO_SCREEN_OFF_MS` and `SCREEN_OFF_MS` are both 30 s, so
-  ECO mode does not change the length of the delay. It only changes when the delay restarts:
-  in ECO mode every press restarts it.
-- **RESET combo A + C**: relies on two simultaneous touches on the touch buttons;
-  not verified on hardware in the repository [H].
-- **Power savings**: no measurement is provided in the repository.
-- **Reuse conditions**: the license is given in the `LICENSE` file at the root of the
-  repository (see the [License](#license) section). The reuse conditions of the original
-  project (code and animation images) must be checked before any distribution.
+- **Serial port name** [H]: `platformio.ini` uses `/dev/ttyACM0`; depending on the USB-serial
+  bridge the board may appear as `/dev/ttyUSB0` (see [Serial port](#serial-port)).
+- **Unpinned versions** [V]: neither `espressif32` nor `M5Unified` has a version in
+  `platformio.ini`; a later release could change the behaviour.
+- **AXP192 vs AXP2101** [H]: `src/power.cpp` calls `M5.Power.Axp192.isVBUS()` whenever the
+  board is a Core2. On a Core2 revision with an AXP2101 the USB detection could be wrong,
+  which would affect ECO light sleep (battery only).
+- **Touch INT on GPIO39** [H]: `src/power.cpp` hard-codes `GPIO_NUM_39` for the light-sleep
+  wake-up and for touch detection; not checked against the actual board.
+- **ECO screen-off delay** [V]: `ECO_SCREEN_OFF_MS` and `SCREEN_OFF_MS` are both 30 s; ECO
+  mode only differs in that every press restarts the delay (`src/pet.cpp`).
+- **RESET combo A + C** [H]: requires A and C held together for 3 s (`src/input.cpp`), i.e.
+  two simultaneous touches on the touch panel; not tested on the board.
+- **Power savings** [H]: no consumption measurement in the repository.
 
 ## License
 
