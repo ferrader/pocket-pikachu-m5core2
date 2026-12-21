@@ -11,7 +11,6 @@ uint32_t period = IMU_PERIOD_MS;   // V8 : cadence courante
 }
 
 void begin() { ok = M5.Imu.isEnabled(); }
-bool available() { return ok; }
 void setSlow(bool slow) { period = slow ? ECO_IMU_SLEEP_PERIOD_MS : IMU_PERIOD_MS; }
 
 uint32_t msUntilNextSample() {

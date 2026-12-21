@@ -71,8 +71,6 @@ void setup() {
   pedometer::begin();
   input::begin();
   power::begin();   // V7 : CPU à 240 MHz, repère la broche INT du tactile
-  Serial.printf("Pocket Pikachu Core2 - IMU:%d RTC invalide:%d init:%d\n",
-                pedometer::available(), rtc::wasInvalid(), storage::d.initDone);
   pet::begin(rtc::wasInvalid());
 }
 

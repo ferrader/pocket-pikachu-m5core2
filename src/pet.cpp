@@ -1063,7 +1063,6 @@ void alarmLoop() {
       ringStart = now;
       ringBeeps = 0;
       ringPeriod = 0;
-      Serial.printf("Alarme %02u:%02u\n", D.alarmH, D.alarmM);
     }
   }
   if (!ringing) return;

@@ -1,4 +1,4 @@
-# Pocket Pikachu – M5Stack Core2 (V8)
+# Pocket Pikachu – M5Stack Core2
 
 Personal port of the web emulator [Pocket-pikachu-emulator](https://github.com/Alberto-rp/Pocket-pikachu-emulator)
 (Pikachu pedometer / virtual pet) to the **M5Stack Core2**, in C++ with the Arduino framework,
@@ -10,8 +10,14 @@ computed at runtime from `M5.Display.width()` / `height()` (6 px per cell on a 2
 screen), with a strip at the top for the menu icons and a strip at the bottom for the step
 counter and the battery percentage.
 
-> Items marked **[H]** are assumptions: they come from code comments or from general
-> knowledge of the board, not from something the code itself checks or enforces.
+<p align="center">
+  <img src="images/IMG_20261221_211227_recadre.jpg" alt="Pocket Pikachu on the M5Stack Core2" width="261">
+</p>
+
+> Items marked **[V]** were checked against the code in this repository (`platformio.ini`,
+> `src/`, `tools/`), not on hardware. Items marked **[H]** are assumptions: they come from
+> code comments or from general knowledge of the board, not from something the code itself
+> checks or enforces.
 
 ## Features (as implemented in the code)
 
@@ -82,21 +88,36 @@ A long press on B from the pet shows the **STATE** screen (friendship + total st
 - Themes: **Color** (original green LCD background) or **Dark** (black background, default).
   On the Core2's backlit LCD the theme is a visual choice only (stated in `src/config.h`).
 - Step counter and battery percentage (read every 10 s) in the bottom strip.
-- Screen sleep after 30 s without activity: backlight off + LCD controller in sleep mode,
-  full redraw on wake-up.
+- Screen sleep [V]: a 30 s switch-off timer (`SCREEN_OFF_MS` = 30 s; `ECO_SCREEN_OFF_MS` =
+  30 s in ECO mode), armed on wake-up and on most page changes. In ECO mode every press also
+  restarts it; outside ECO mode a press restarts it only when the screen it leads to re-arms
+  the timer. No switch-off during the gift screen, the game, the time / alarm setting and
+  the walking animation. When it expires: backlight off + LCD controller in sleep mode
+  (`M5.Display.sleep()`), full redraw on wake-up.
 - A landscape layout (menu on the left, counters on the right) is also coded, used if
   `LCD_ROTATION` is changed (not tested in the repository [H]).
 
 ### Battery and power saving (`src/power.cpp`)
-- CPU at 160 MHz with the screen on, 80 MHz with the screen asleep (and while dimmed in ECO mode).
-- Inputs read every 50 ms when the screen is asleep, immediately when the touch INT pin
-  (GPIO39) is low (finger present).
-- Speaker amplifier and I2S stopped after 2 s of silence.
-- **ECO mode** (enabled by default): dimming to brightness 20/255 after 20 s without contact,
-  touch read every 10 ms, light sleep between two pedometer samples (≤ 50 ms) when the
-  device is on battery (no VBUS), no sound playing, no finger present and no alarm ringing;
-  wake-up by timer or by the touch INT pin. No deep sleep (the pedometer and the alarm run
-  continuously).
+- CPU frequency [V]: 160 MHz (`CPU_MHZ_ACTIVE`) with the screen on, 80 MHz
+  (`CPU_MHZ_SLEEP`) with the screen asleep and, in ECO mode, while the screen is dimmed;
+  set with `setCpuFrequencyMhz()`.
+- Inputs [V]: read on every loop with the screen on (outside ECO mode); every 50 ms when the
+  screen is asleep; immediately whenever the touch INT pin (GPIO39) is low (finger present).
+- Speaker amplifier and I2S stopped after 2 s of silence [V].
+- **ECO mode** (enabled by default) [V]:
+  - dimming to brightness 20/255 after 20 s without contact, full brightness restored on
+    the first contact (the press is still handled normally);
+  - touch read every 10 ms with the screen on; pedometer sampled at 50 Hz instead of 100 Hz
+    with the screen off;
+  - **light sleep with the screen on or off** (`ECO_LIGHT_SLEEP` and
+    `ECO_LIGHT_SLEEP_SCREEN_ON` are both `true`) until the next pedometer sample, 50 ms at
+    most (`ECO_SLEEP_MAX_MS`), only if the GPIO wake-up could be configured, the device is
+    on battery (no VBUS, read on the AXP192 every 2 s), no sound is playing, no finger is
+    present, the alarm is not ringing, no input event or serial data is pending and no
+    simulated walk is running; otherwise a short `delay()` (5 ms with the screen on);
+  - wake-up by timer or by the touch INT pin (low level).
+- No deep sleep (the pedometer and the alarm run continuously) [V].
+- Outside ECO mode: no light sleep, `delay(1)` at the end of each loop [V].
 
 ### Sound
 - Core2 internal speaker through `M5.Speaker` (non-blocking tones): 4,000 Hz / 30 ms beep
@@ -132,7 +153,7 @@ The program does not configure any I2C, SPI or I2S pin itself; everything is ini
 
 | Function | GPIO | Status |
 |---|---|---|
-| Touch controller INT (finger present) | 39 | **Verified in the code**: hard-coded `GPIO_NUM_39`, read with `gpio_get_level()` and used as light-sleep wake-up source (low level). That it is wired to the FT6336 INT output on the Core2 is stated in comments only [H]. |
+| Touch controller INT (finger present) | 39 | **[V]** hard-coded `GPIO_NUM_39`, read with `gpio_get_level()` and used as light-sleep wake-up source (low level). That it is wired to the FT6336 INT output on the Core2 is stated in comments only [H]. |
 
 All other pins (display SPI, I2C bus, I2S speaker) are not in this project's code: they come
 from M5Unified / M5GFX's Core2 board definition and are not listed here.
@@ -244,9 +265,9 @@ Main actions:
 | `d` | prints the current state (time, status, steps, total, watts, friendship, milestones, ECO, theme, CPU, dimmed, asleep, light sleep count / time, uptime) |
 | `r` | RESET (like the A + C combo) |
 
-At startup the program prints `Pocket Pikachu Core2 - IMU:<0|1> RTC invalide:<0|1> init:<0|1>`.
 If the GPIO wake-up cannot be configured it prints
-`[power] reveil GPIO indisponible : pas de light sleep`.
+`[power] reveil GPIO indisponible : pas de light sleep` (ECO mode then never uses light
+sleep).
 
 ## Points to check
 
@@ -259,19 +280,27 @@ If the GPIO wake-up cannot be configured it prints
   (it only runs on battery). To be confirmed on the actual board revision.
 - **Hardware names** (ILI9342C, FT6336, MPU6886, BM8563, AXP192) and the GPIO39 = touch INT
   mapping: taken from code comments; the code itself goes through the M5Unified abstractions.
-- **Outdated comments**: `src/power.h`, `src/main.cpp` and `src/display.cpp` still mention
-  240 MHz and “no light sleep” (V7), whereas `CPU_MHZ_ACTIVE` is 160 MHz and ECO mode
-  uses light sleep (V8).
-- **ECO screen-off delay**: `ECO_SCREEN_OFF_MS` and `SCREEN_OFF_MS` are both 30 s, so ECO
-  mode does not currently change the screen-off delay.
+- **Outdated comments** [V]: some V7 comments are still in the code. `src/power.h`,
+  `src/main.cpp`, `src/display.cpp` and `src/pet.cpp` mention 240 MHz, and `src/power.h`
+  and the V7 block of `src/config.h` say there is no light sleep, whereas `CPU_MHZ_ACTIVE`
+  is 160 MHz and ECO mode uses light sleep. The code is what this README describes.
+- **ECO screen-off delay** [V]: `ECO_SCREEN_OFF_MS` and `SCREEN_OFF_MS` are both 30 s, so
+  ECO mode does not change the length of the delay. It only changes when the delay restarts:
+  in ECO mode every press restarts it.
 - **RESET combo A + C**: relies on two simultaneous touches on the touch buttons;
   not verified on hardware in the repository [H].
 - **Power savings**: no measurement is provided in the repository.
-- **`capture-serie.txt`**: contains debug traces (`VIB`, `PET`, … lines) that the current
-  code no longer prints; it comes from an earlier version and does not reflect V8.
-- **Reuse conditions**: no license file in the project; the reuse conditions of the original
-  project (code and animation images) must be checked before any distribution.
+- **Reuse conditions**: the license is stated in the [License](#license) section, but there
+  is no LICENSE file in the repository. The reuse conditions of the original project (code
+  and animation images) must be checked before any distribution.
 
 ## License
 
-To be completed.
+This project is licensed under the **Creative Commons Attribution-NonCommercial 4.0
+International** license (**CC BY-NC 4.0**):
+https://creativecommons.org/licenses/by-nc/4.0/
+
+This project is a port of
+[Pocket-pikachu-emulator](https://github.com/Alberto-rp/Pocket-pikachu-emulator); the
+license of the original project and its reuse conditions (code and animation
+images) must be checked before any distribution.
