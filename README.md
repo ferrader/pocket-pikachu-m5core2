@@ -287,15 +287,17 @@ sleep).
 - **RESET combo A + C**: relies on two simultaneous touches on the touch buttons;
   not verified on hardware in the repository [H].
 - **Power savings**: no measurement is provided in the repository.
-- **Reuse conditions**: the license is stated in the [License](#license) section, but there
-  is no LICENSE file in the repository. The reuse conditions of the original project (code
-  and animation images) must be checked before any distribution.
+- **Reuse conditions**: the license is given in the `LICENSE` file at the root of the
+  repository (see the [License](#license) section). The reuse conditions of the original
+  project (code and animation images) must be checked before any distribution.
 
 ## License
 
 This project is licensed under the **Creative Commons Attribution-NonCommercial 4.0
-International** license (**CC BY-NC 4.0**):
-https://creativecommons.org/licenses/by-nc/4.0/
+International** license (**CC BY-NC 4.0**). The full license text is given in the
+[`LICENSE`](LICENSE) file at the root of the repository.
+
+Official page: https://creativecommons.org/licenses/by-nc/4.0/
 
 This project is a port of
 [Pocket-pikachu-emulator](https://github.com/Alberto-rp/Pocket-pikachu-emulator); the
