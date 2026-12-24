@@ -37,6 +37,13 @@ uint32_t lightSleepMs();
 
 // Haut-parleur : allume l'ampli si besoin puis joue le bip (non bloquant).
 void tone(uint16_t freq, uint32_t ms);
+// Sonnerie : allume l'ampli si besoin puis lit le tampon PCM mono 8 bits non signé (128 = silence)
+// à rate Hz sur le canal ALARM_PCM_CHANNEL de M5.Speaker (non bloquant, rééchantillonnage par
+// M5Unified). loop : répété jusqu'à stopSound(). Amplitude = volume maître M5.Speaker (réglé par
+// l'appelant) x volume du canal, calculé pour une crête ALARM_PCM_PEAK au volume maître 255.
+// Un bip (tone()) interrompt la lecture, comme sur la carte Waveshare.
+void playPcm(const uint8_t* data, uint32_t len, uint16_t rate, bool loop);
+bool soundPlaying();   // bip ou lecture PCM en cours
 void stopSound();   // coupe le son en cours (l'ampli sera coupé par loop() ensuite)
 void loop();        // coupe l'ampli après SPK_IDLE_OFF_MS de silence
 }

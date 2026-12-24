@@ -57,6 +57,10 @@ void begin() {
   d.alarmOn    = prefs.getBool("alOn", false);   // clés absentes -> valeurs par défaut
   d.alarmH     = prefs.getUChar("alH", 7);
   d.alarmM     = prefs.getUChar("alM", 0);
+  // Volume de l'alarme : clé absente (anciens réglages) -> volume général (comportement inchangé).
+  if (d.vol > 4) d.vol = 2;
+  d.alarmVol   = prefs.isKey("alVol") ? prefs.getUChar("alVol", d.vol) : d.vol;
+  d.timerMin   = prefs.getUShort("timerMin", 0);   // clé absente -> aucune durée
   d.limitless  = prefs.getBool("lim", false);   // clé absente -> désactivé
   d.eco        = prefs.getBool("eco", true);    // clé absente -> mode ÉCO activé
   d.darkTheme  = prefs.getBool("thm", true);    // clé absente -> thème Dark
@@ -66,6 +70,8 @@ void begin() {
   for (auto& v : d.slot) if (v > 7) v = 0;
   if (d.alarmH > 23) d.alarmH = 7;
   if (d.alarmM > 59) d.alarmM = 0;
+  if (d.alarmVol > 4) d.alarmVol = d.vol;   // valeur invalide -> volume général
+  if (d.timerMin > TIMER_MAX_MIN) d.timerMin = 0;   // valeur invalide -> aucune durée
 }
 
 void saveNow() {
@@ -101,6 +107,8 @@ void saveNow() {
   prefs.putBool("alOn", d.alarmOn);
   prefs.putUChar("alH", d.alarmH);
   prefs.putUChar("alM", d.alarmM);
+  prefs.putUChar("alVol", d.alarmVol);
+  prefs.putUShort("timerMin", d.timerMin);
   prefs.putBool("lim", d.limitless);
   prefs.putBool("eco", d.eco);
   prefs.putBool("thm", d.darkTheme);
@@ -119,6 +127,8 @@ void resetAll() {
   const uint8_t bri = d.bright;
   const bool alOn = d.alarmOn;   // l'alarme est aussi un réglage de l'appareil
   const uint8_t alH = d.alarmH, alM = d.alarmM;
+  const uint8_t alVol = d.alarmVol;
+  const uint16_t tmMin = d.timerMin;   // dernière durée du minuteur : réglage de l'appareil
   const bool lim = d.limitless;   // réglage de l'appareil, conservé comme le volume
   const bool eco = d.eco;         // idem pour le mode ÉCO
   const bool thm = d.darkTheme;   // idem pour le thème de couleurs
@@ -129,6 +139,8 @@ void resetAll() {
   d.alarmOn = alOn;
   d.alarmH = alH;
   d.alarmM = alM;
+  d.alarmVol = alVol;
+  d.timerMin = tmMin;
   d.limitless = lim;
   d.eco = eco;
   d.darkTheme = thm;

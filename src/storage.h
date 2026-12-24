@@ -2,6 +2,9 @@
 #include <stdint.h>
 
 // Données persistantes (équivalent localStorage + cookies de l'original)
+// Durée maximale du minuteur : 99 h 59 min.
+static constexpr uint16_t TIMER_MAX_MIN = 99 * 60 + 59;
+
 struct PetData {
   bool     initDone = false;       // InitTamagotchi
   int32_t  steps = 0;              // compteur affiché (remis à 0 par le menu)
@@ -27,6 +30,13 @@ struct PetData {
   bool     alarmOn = false;
   uint8_t  alarmH = 7;             // 0..23
   uint8_t  alarmM = 0;             // 0..59
+  // Volume de la sonnerie de l'alarme (page ALARM VOL des réglages), indépendant de vol :
+  // 0..4 = 0 / 25 / 50 / 75 / 100 %. Clé NVS "alVol" ; clé absente -> valeur de vol.
+  uint8_t  alarmVol = 2;
+  // Minuteur (page TIMER du menu horloge) : dernière durée réglée, en minutes (1..TIMER_MAX_MIN).
+  // 0 = aucune durée réglée (premier usage) : le minuteur ne peut pas démarrer.
+  // Clé NVS "timerMin" ; clé absente -> 0.
+  uint16_t timerMin = 0;
   // Mode « limitless » (page LIMITLESS des réglages) : plus d'objectif de pas, pas d'écran
   // de fin. Clé NVS "lim" ; clé absente (anciens réglages) -> désactivé.
   bool     limitless = false;

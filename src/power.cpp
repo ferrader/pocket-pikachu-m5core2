@@ -3,6 +3,7 @@
 #include <driver/gpio.h>
 #include <esp_sleep.h>
 #include <esp_timer.h>
+#include <math.h>
 #include "config.h"
 #include "pedometer.h"
 
@@ -111,9 +112,35 @@ void tone(uint16_t freq, uint32_t ms) {
   // Ampli coupé entre les bips : begin() rallume l'ampli (AXP192 GPIO2 = SPK_EN sur le
   // Core2) et relance l'I2S. Le volume (setVolume) est conservé par M5Unified.
   if (!M5.Speaker.isRunning()) M5.Speaker.begin();
+  // Un bip remplace la sonnerie PCM en cours (alarmLoop() / timerLoop() la relancent ensuite
+  // avec le volume de l'alarme dès que plus rien ne joue).
+  if (M5.Speaker.isPlaying(ALARM_PCM_CHANNEL)) M5.Speaker.stop(ALARM_PCM_CHANNEL);
   M5.Speaker.tone(freq, ms);
   soundEndAt = millis() + ms;
 }
+
+// Volume du canal de la sonnerie pour obtenir une crête ALARM_PCM_PEAK (échelle 16 bits) au
+// volume maître 255. Calcul de M5Unified (Speaker_Class.inl, sortie mono, données 8 bits) :
+//   sortie = (x - 128) x maître² x canal² x magnification / 2^27
+// avec |x - 128| <= 124 (normalisation de tools/gen_alarm_sound.py). Limité à 255.
+uint8_t pcmChannelVolume() {
+  const double mag = M5.Speaker.config().magnification;
+  const double v2 = (double)ALARM_PCM_PEAK * 134217728.0 / (124.0 * 65025.0 * (mag > 0 ? mag : 16));
+  const double v = sqrt(v2 > 0 ? v2 : 0);
+  return v >= 255.0 ? 255 : (uint8_t)lround(v);
+}
+
+void playPcm(const uint8_t* data, uint32_t len, uint16_t rate, bool loop) {
+  if (!M5.Speaker.isEnabled() || !data || !len || !rate) return;
+  if (!M5.Speaker.isRunning()) M5.Speaker.begin();   // rallume l'ampli (SPK_EN) et l'I2S
+  M5.Speaker.setChannelVolume(ALARM_PCM_CHANNEL, pcmChannelVolume());
+  // repeat = 0 : répétition infinie (jusqu'à stop()) ; 1 : une seule lecture.
+  // stop_current_sound = true : repart du début si une lecture était en cours sur ce canal.
+  M5.Speaker.playRaw(data, len, rate, false, loop ? 0 : 1, ALARM_PCM_CHANNEL, true);
+  soundEndAt = millis();   // ampli coupé SPK_IDLE_OFF_MS après la fin (lecture non répétée)
+}
+
+bool soundPlaying() { return M5.Speaker.isPlaying(); }
 
 void stopSound() {
   if (M5.Speaker.isRunning()) M5.Speaker.stop();

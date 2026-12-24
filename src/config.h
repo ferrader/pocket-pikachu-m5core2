@@ -26,7 +26,7 @@ static constexpr uint32_t BEEP_MS        = 30;    // durée d'un bip (non bloqua
 static constexpr uint16_t WALK_BEEP_HZ   = 1500;  // petit "tap" à chaque pas visible de la marche
 
 // ---- Alarme ----
-// Signal non bloquant : à chaque période, ALARM_BEEPS bips + une vibration, pendant
+// Signal non bloquant : sonnerie PCM en boucle + une vibration à chaque période, pendant
 // ALARM_RING_MS au plus (n'importe quel bouton / appui tactile l'arrête avant).
 static constexpr uint32_t ALARM_RING_MS     = 30000; // durée maximale de la sonnerie
 static constexpr uint32_t ALARM_PERIOD_MS   = 1000;  // un motif par seconde
@@ -34,6 +34,15 @@ static constexpr uint8_t  ALARM_BEEPS       = 3;     // bips par motif
 static constexpr uint32_t ALARM_BEEP_GAP_MS = 200;   // écart entre deux bips du motif
 static constexpr uint32_t ALARM_BEEP_MS     = 120;   // durée d'un bip d'alarme
 static constexpr uint16_t ALARM_BEEP_HZ     = 2700;
+// Sonnerie = extrait PCM de src/alarm_sound.h (tools/gen_alarm_sound.py), répété tant que
+// l'alarme (ou le minuteur) sonne ; ALARM_BEEP_* ne servent plus. Crête des échantillons à
+// 100 % du volume alarme (échelle 16 bits). Core2 : appliquée par le volume du canal
+// ALARM_PCM_CHANNEL de M5.Speaker (voir power::playPcm()) ; le bip d'origine (sinus 8 bits
+// de M5Unified) atteint déjà la saturation à 100 %.
+static constexpr int32_t  ALARM_PCM_PEAK    = 24000;
+// Canal virtuel de M5.Speaker réservé à la sonnerie PCM (0..7). Les bips (tone(), canal
+// automatique) prennent le canal libre le plus haut (7 en premier).
+static constexpr uint8_t  ALARM_PCM_CHANNEL = 0;
 static constexpr uint32_t ALARM_VIB_MS      = 400;   // vibration au début de chaque motif
 
 // ---- Podomètre ----
