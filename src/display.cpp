@@ -40,6 +40,22 @@ static constexpr int BATT_Y_SHIFT = -1;
 // +1 avec BATT_ZONE = 64 : centre x = 240 - 32 - 1 + 1 = 208.
 static constexpr int BATT_X_SHIFT = 1;
 
+// Icône réseau « ((•)) » (station connectée ou point d'accès) au début de la bande basse
+// (portrait). En point d'accès, texte « AP » à droite (police GLCD 6 x 8 en taille 2 : cellule
+// 12 x 16 par caractère) : zone élargie à WIFI_ZONE_AP. Mise en page Core2 240 x 320 : bande
+// basse y = 250..319 (70 px), compteur de pas centré à x = 119 (7 chiffres : x = 72..166),
+// batterie x = 176..239 ; la zone Wi-Fi (x = 0..59 au plus) ne chevauche ni l'un ni l'autre.
+static constexpr int WIFI_ZONE = 36;      // x 0..35 (station ou aucune icône)
+static constexpr int WIFI_ZONE_AP = 60;   // x 0..59 en point d'accès (« AP » à x 33..56)
+static constexpr int WIFI_ICON = 20;      // icône 20 x 20 (x 8..27)
+static constexpr int WIFI_ICON_X = 8;
+static constexpr int WIFI_AP_TEXT_DX = 5; // écart entre l'icône et « AP »
+static constexpr int WIFI_AP_TEXT_SIZE = 2;
+bool wifi = false, wifiAp = false;
+uint8_t wifiIcon() { return wifiAp ? 2 : (wifi ? 1 : 0); }   // 0 aucune, 1 station, 2 AP
+uint8_t wifiShown = 0;
+int wifiZoneW(uint8_t icon) { return icon == 2 ? WIFI_ZONE_AP : WIFI_ZONE; }
+
 // Veille de l'écran : rétroéclairage coupé (AXP) + contrôleur LCD en SLPIN.
 // L'extinction réelle est faite dans present(), APRÈS avoir dessiné l'écran vide, pour
 // que la mémoire du LCD ne montre pas l'ancienne image pendant un instant au réveil.
@@ -120,7 +136,10 @@ void drawMenu() {
 void drawSteps() {
   if (portrait) {
     int y0 = lcdOffY + ANIM_H * lcdScale;
-    M5.Display.fillRect(0, y0, scrW - BATT_ZONE, scrH - y0, colBg);
+    // Le début de la bande suit la zone de l'icône réseau affichée (wifiShown) : « AP » n'est
+    // jamais effacé ici ; drawWifi() redessine sa zone juste après si elle change.
+    const int zw = wifiZoneW(wifiShown);
+    M5.Display.fillRect(zw, y0, scrW - BATT_ZONE - zw, scrH - y0, colBg);
     if (steps < 0) return;
     stepCanvas.fillSprite(colBg);
     stepCanvas.setTextColor(colOn, colBg);
@@ -137,6 +156,36 @@ void drawSteps() {
   stepCanvas.setTextDatum(middle_center);
   stepCanvas.drawString(String(steps), stepCanvas.width() / 2, stepCanvas.height() / 2 + STRIP_TEXT_DY);
   stepCanvas.pushRotateZoom(&M5.Display, x0 + (scrW - x0) / 2, scrH / 2, 90.0f, 1.0f, 1.0f);
+}
+
+// Bas à gauche (portrait), centrée verticalement dans la bande basse. Paysage : marge gauche
+// occupée par le menu, icône non dessinée.
+void drawWifi() {
+  if (!portrait) return;
+  const int y0 = lcdOffY + ANIM_H * lcdScale;
+  const uint8_t icon = wifiIcon();
+  // Efface la plus large des deux zones (ancienne / nouvelle) : pas de reste du texte « AP ».
+  M5.Display.fillRect(0, y0, max(wifiZoneW(icon), wifiZoneW(wifiShown)), scrH - y0, colBg);
+  if (icon == 0) return;
+  const int x = WIFI_ICON_X, yt = y0 + (scrH - y0) / 2 - WIFI_ICON / 2;
+  // « ((•)) » : point central et deux arcs de chaque côté (±45°), rayons proportionnels à la
+  // demi-taille de l'icône (coordonnées doublées depuis le centre, comparées en 16e de R).
+  for (int j = 0; j < WIFI_ICON; ++j)
+    for (int i = 0; i < WIFI_ICON; ++i) {
+      const int X = 2 * i + 1 - WIFI_ICON, Y = 2 * j + 1 - WIFI_ICON;
+      const int32_t r2 = 256 * (X * X + Y * Y), N = WIFI_ICON;
+      const bool side = abs(Y) <= abs(X);
+      const bool on = r2 <= (4 * N) * (4 * N) ||
+                      (side && r2 >= (8 * N) * (8 * N) && r2 <= (11 * N) * (11 * N)) ||
+                      (side && r2 >= (13 * N) * (13 * N) && r2 <= (16 * N) * (16 * N));
+      if (on) M5.Display.drawPixel(x + i, yt + j, colOn);
+    }
+  if (icon != 2) return;
+  M5.Display.setTextFont(1);
+  M5.Display.setTextSize(WIFI_AP_TEXT_SIZE);
+  M5.Display.setTextDatum(top_left);
+  M5.Display.setTextColor(colOn, colBg);
+  M5.Display.drawString("AP", x + WIFI_ICON + WIFI_AP_TEXT_DX, yt + (WIFI_ICON - 7 * WIFI_AP_TEXT_SIZE) / 2);
 }
 
 // Même marge que le compteur de pas, dans la zone BATT_ZONE à son extrémité
@@ -287,6 +336,10 @@ void present() {
     drawSteps();
     stepsShown = steps;
   }
+  if (fullRedraw || wifiIcon() != wifiShown) {
+    drawWifi();
+    wifiShown = wifiIcon();
+  }
   pollBattery();
   if (fullRedraw || batt != battShown) {
     drawBattery();
@@ -322,6 +375,8 @@ void setBacklight(bool on) {
 bool isAsleep() { return asleep; }
 void setMenu(int8_t sel, bool allOn) { menuSel = sel; menuAll = allOn; }
 void setSteps(int32_t s) { steps = s; }
+void setWifi(bool connected) { wifi = connected; }
+void setWifiAp(bool active) { wifiAp = active; }
 void setBrightness(uint8_t v) {
   savedBright = v;                              // restauré par setBacklight(true) au réveil
   if (!asleep) M5.Display.setBrightness(effectiveBright());   // écran en veille : appliqué au réveil

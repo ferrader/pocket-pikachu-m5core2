@@ -23,14 +23,14 @@ uint32_t lsCount = 0;
 uint64_t lsUs = 0;
 
 // Core2 : l'USB passe par un pont USB-série (pas d'USB natif / HWCDC sur l'ESP32) ; seule la
-// présence de VBUS, lue sur l'AXP192, indique une alimentation USB. Lecture I2C impossible :
-// true par prudence (pas de light sleep).
+// présence de VBUS, lue sur le PMIC (AXP192 ou AXP2101), indique une alimentation USB.
+// Lecture I2C impossible : true par prudence (pas de light sleep).
 bool onUsbPower() {
   const uint32_t now = millis();
   if (!vbusRead || now - vbusReadAt >= ECO_VBUS_CHECK_MS) {
     vbusRead = true;
     vbusReadAt = now;
-    vbusCached = (M5.getBoard() == m5::board_t::board_M5StackCore2) ? M5.Power.Axp192.isVBUS() : true;
+    vbusCached = pmuAvailable() ? isUsbPresent() : true;
   }
   return vbusCached;
 }
@@ -154,5 +154,67 @@ void loop() {
       (int32_t)(millis() - soundEndAt) >= (int32_t)SPK_IDLE_OFF_MS) {
     M5.Speaker.end();
   }
+}
+// ---- État de charge (PMIC du Core2 : AXP192 sur Core2 v1.0, AXP2101 sur Core2 v1.1) ----
+// Registres d'état lus directement (I2C_Device::readRegister() signale l'échec I2C, ce que
+// ne font pas isVBUS() / isCharging() de M5Unified) :
+//   AXP192  : 0x00 bit 7 ACIN, bit 5 VBUS ; 0x01 bit 6 charge en cours, bit 5 batterie présente.
+//   AXP2101 : 0x00 bit 5 VBUS, bit 3 batterie présente ; 0x01 bits 6:5 = 01 charge,
+//             bits 2:0 = 4 charge terminée ; 0xA4 jauge 0..100 %.
+namespace {
+m5::Power_Class::pmic_t pmic() { return M5.Power.getType(); }
+int pmuReg(uint8_t reg) {
+  uint8_t v = 0;
+  bool ok = false;
+  if (pmic() == m5::Power_Class::pmic_axp192) ok = M5.Power.Axp192.readRegister(reg, &v, 1);
+  else if (pmic() == m5::Power_Class::pmic_axp2101) ok = M5.Power.Axp2101.readRegister(reg, &v, 1);
+  return ok ? v : -1;
+}
+bool isAxp2101() { return pmic() == m5::Power_Class::pmic_axp2101; }
+}  // namespace
+
+bool pmuAvailable() { return pmuReg(0x00) >= 0; }
+
+bool isCharging() {
+  const int s = pmuReg(0x01);
+  if (s < 0) return false;
+  return isAxp2101() ? ((s >> 5) & 0x03) == 0x01 : (s & 0x40) != 0;
+}
+
+bool isUsbPresent() {
+  const int s = pmuReg(0x00);
+  if (s < 0) return false;
+  return isAxp2101() ? (s & 0x20) != 0 : (s & 0xA0) != 0;
+}
+
+bool isBatteryPresent() {
+  const int s = pmuReg(isAxp2101() ? 0x00 : 0x01);
+  if (s < 0) return false;
+  return isAxp2101() ? (s & 0x08) != 0 : (s & 0x20) != 0;
+}
+
+bool isBatteryFull() {
+  if (isAxp2101()) {
+    const int s = pmuReg(0x01);
+    return s >= 0 && (s & 0x07) == 0x04;
+  }
+  // AXP192 : pas d'état « charge terminée ». Approximation : batterie présente, alimentation
+  // externe présente et plus de charge en cours.
+  const int s = pmuReg(0x01);
+  return s >= 0 && (s & 0x20) && !(s & 0x40) && isUsbPresent();
+}
+
+int batteryLevel() {
+  if (!isBatteryPresent()) return -1;
+  int lvl;
+  if (isAxp2101()) {
+    lvl = pmuReg(0xA4);
+    if (lvl < 0) return -1;
+  } else {
+    int8_t v = 0;
+    if (!M5.Power.Axp192.getBatteryLevel(&v)) return -1;   // estimation d'après la tension
+    lvl = v;
+  }
+  return lvl < 0 ? 0 : (lvl > 100 ? 100 : lvl);
 }
 }  // namespace power

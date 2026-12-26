@@ -46,4 +46,14 @@ void playPcm(const uint8_t* data, uint32_t len, uint16_t rate, bool loop);
 bool soundPlaying();   // bip ou lecture PCM en cours
 void stopSound();   // coupe le son en cours (l'ampli sera coupé par loop() ensuite)
 void loop();        // coupe l'ampli après SPK_IDLE_OFF_MS de silence
+
+// ---- État de charge (PMIC du Core2 : AXP192 v1.0 ou AXP2101 v1.1, détecté par M5Unified) ----
+// Chaque appel fait une lecture I2C (quelques dizaines de µs) : ne pas appeler à chaque tour.
+bool pmuAvailable();     // PMIC détecté et lisible
+bool isCharging();       // charge en cours
+bool isBatteryFull();    // charge terminée (AXP192 : approximation, voir power.cpp)
+bool isUsbPresent();     // alimentation USB présente (VBUS ; AXP192 : VBUS ou ACIN) ; false si illisible
+bool isBatteryPresent(); // batterie détectée ; false si PMIC illisible
+// Niveau de la jauge : 0..100, -1 si PMIC illisible ou pas de batterie.
+int batteryLevel();
 }

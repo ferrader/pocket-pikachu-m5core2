@@ -1,5 +1,6 @@
 #include "input.h"
 #include <M5Unified.h>
+#include "config.h"
 #include "power.h"
 
 namespace input {
@@ -19,9 +20,10 @@ void push(Ev e) {
 
 void begin() {
   // Les 3 cercles tactiles sous l'écran du Core2 sont déjà gérés comme BtnA/B/C par M5Unified.
-  M5.BtnA.setHoldThresh(800);
-  M5.BtnB.setHoldThresh(800);
-  M5.BtnC.setHoldThresh(800);
+  M5.BtnA.setHoldThresh(HOLD_MS);
+  M5.BtnB.setHoldThresh(HOLD_MS);
+  M5.BtnC.setHoldThresh(HOLD_MS);
+  M5.Touch.setHoldThresh(HOLD_MS);
 }
 
 void inject(Ev e) { push(e); }
@@ -38,7 +40,7 @@ void update() {
   // Combo A + C maintenus 3 s = bouton RESET de l'original
   if (aPressed && cPressed) {
     if (!comboActive) { comboActive = true; comboStart = millis(); comboFired = false; }
-    if (!comboFired && millis() - comboStart > 3000) { comboFired = true; push(Ev::RESET); }
+    if (!comboFired && millis() - comboStart > RESET_COMBO_MS) { comboFired = true; push(Ev::RESET); }
   } else if (comboActive && !aPressed && !cPressed) {
     comboActive = false;
   }

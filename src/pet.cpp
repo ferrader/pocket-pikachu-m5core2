@@ -7,14 +7,15 @@
 //  - tout est piloté par millis() depuis pet::loop(), sans delay().
 #include "pet.h"
 #include <Arduino.h>
-#include <M5Unified.h>
 #include <time.h>
+#include <M5Unified.h>
 #include "anims.h"
 #include "config.h"
 #include "display.h"
 #include "power.h"
 #include "rtc_clock.h"
 #include "storage.h"
+#include "wifi_config.h"   // timezoneChanged() (page TIMEZONE) ; apActive(), staIp(), staSsid() (page WIFI)
 #include "alarm_sound.h"   // sonnerie de l'alarme (PCM généré par tools/gen_alarm_sound.py)
 
 namespace pet {
@@ -27,7 +28,8 @@ PetData& D = storage::d;
 enum class Mode : uint8_t { OFF, RESTART, POKEBALL, PET, CLOCK, CLOCK_SET, STATE, GIFT,
                             SETTINGS, SETTINGS_REL, SETTINGS_DIFF, END, GAME,
                             ALARM, ALARM_SET,     // page ALARM du menu horloge + son réglage
-                            TIMER, TIMER_SET };   // page TIMER (minuteur, après ALARM) + son réglage
+                            TIMER, TIMER_SET,     // page TIMER (minuteur, après ALARM) + son réglage
+                            TZONE, TZONE_SET };   // page TIMEZONE (après TIMER) + son sous-menu
 enum class St : uint8_t {   // animStatus de l'original quand Mode == PET
   None, Stand, StandMad, StandLike, StandLove, Left, BackFromLeft, Sleeping, Eating, BrushTeeth,
   BathTime, Licking, Sandcastle, Reading, WatchTV, Computer, BuildingBlocks, Studying,
@@ -66,18 +68,36 @@ uint32_t gNotEnoughAt = 0;
 uint32_t hackSteps = 0;
 
 // Réglages
-uint8_t setSel = 1;            // 0 reset, 1 diffLevel, 2 relDrop, 3 son, 4 volume alarme,
-                               // 5 luminosité, 6 limitless, 7 mode ÉCO, 8 thème, 9 reset all
-constexpr uint8_t SET_SOUND = 3;
-constexpr uint8_t SET_ALARM_VOL = 4;  // volume de la sonnerie de l'alarme et du minuteur (D.alarmVol)
-constexpr uint8_t SET_BRIGHT = 5;
-constexpr uint8_t SET_LIMIT = 6;
-constexpr uint8_t SET_ECO = 7;        // économie d'énergie ON / OFF
-constexpr uint8_t SET_THEME = 8;      // thème de couleurs Color / Dark
-constexpr uint8_t SET_RESETALL = 9;   // dernière page des réglages : effacement complet de la partie
-constexpr uint8_t SET_LAST = SET_RESETALL;
-bool resetAllConfirm = false;         // page RESET ALL : 1er B -> « SURE? », 2e B -> efface
-// Luminosité : niveaux D.bright 0..3 = 25 / 50 / 75 / 100 % -> M5.Display.setBrightness()
+constexpr uint8_t SET_DIFF = 0;        // niveau de difficulté (page d'ouverture des réglages)
+constexpr uint8_t SET_REL = 1;         // relDrop
+constexpr uint8_t SET_SOUND = 2;
+constexpr uint8_t SET_ALARM_VOL = 3;   // volume de la sonnerie de l'alarme (D.alarmVol)
+constexpr uint8_t SET_BRIGHT = 4;
+constexpr uint8_t SET_LIMIT = 5;
+constexpr uint8_t SET_ECO = 6;         // économie d'énergie ON / OFF
+constexpr uint8_t SET_THEME = 7;       // thème de couleurs Color / Dark
+constexpr uint8_t SET_WIFI_FORCE = 8;  // mode Wi-Fi AUTO / OFF / ON (D.wifiMode), juste avant WIFI
+constexpr uint8_t SET_WIFI = 9;        // informations Wi-Fi (lecture seule), juste avant RESET
+constexpr uint8_t SET_RESET = 10;      // RESET : STEP (compteur de pas) ou ALL (partie), dernière page
+constexpr uint8_t SET_LAST = SET_RESET;
+uint8_t setSel = SET_DIFF;             // page courante des réglages (SET_*)
+// Ordre des pages (A précédente, C suivante, sans boucle) : DIFF LEVEL, REL DROP, SOUND,
+// ALARM VOL, BRIGHT, LIMITLESS, ECO, THEME, WIFI MODE, WIFI, RESET.
+static_assert(SET_THEME + 1 == SET_WIFI_FORCE && SET_WIFI_FORCE + 1 == SET_WIFI &&
+              SET_WIFI + 1 == SET_RESET && SET_LAST == SET_RESET, "ordre des pages des réglages");
+// Page WIFI : état affiché (mode + adresse IP), pour ne la redessiner que s'il change.
+uint64_t wifiShownSig = 0;
+// Page RESET : deux choix, curseur « > » devant le choix sélectionné (resetSel).
+//   STEP : remise à zéro du compteur de pas (D.steps = 0, sauvegarde, 1 seul B, comme l'ancienne
+//          1re page RESET supprimée) ;
+//   ALL  : même remise à zéro que l'écran de fin de partie (restartTamagotchi()).
+// Pour ALL, RESET_ALL_CONFIRM = true : un 1er B affiche « SURE? », un 2e B confirme (A / C annule) ;
+// false : 1 seul B.
+constexpr uint8_t RESET_SEL_STEP = 0, RESET_SEL_ALL = 1;
+uint8_t resetSel = RESET_SEL_STEP;
+constexpr bool RESET_ALL_CONFIRM = true;
+bool resetAllPending = false;          // « SURE? » affiché, en attente du 2e B
+// Luminosité : niveaux D.bright 0..3 = 25 / 50 / 75 / 100 % -> lcd::setBrightness() (rétroéclairage du Core2, AXP192)
 // (pas de 0 % : l'écran reste toujours visible)
 constexpr uint8_t BRIGHT_LEVELS[4] = {64, 128, 191, 255};
 constexpr uint8_t BRIGHT_PCT[4] = {25, 50, 75, 100};
@@ -85,14 +105,13 @@ constexpr uint8_t BRIGHT_PCT[4] = {25, 50, 75, 100};
 constexpr uint8_t VOL_LEVELS[5] = {0, 64, 128, 191, 255};
 constexpr uint8_t VOL_PCT[5] = {0, 25, 50, 75, 100};
 void applyVolume() { M5.Speaker.setVolume(VOL_LEVELS[D.vol]); }
-// Volume de l'alarme (D.alarmVol, mêmes niveaux, même volume maître M5.Speaker que les bips) :
-// appliqué au lancement de l'extrait sonore de la sonnerie (M5Unified multiplie les échantillons
-// en logiciel) ; le volume général est restauré par stopRinging() / stopTimerRinging() et avant
-// chaque bip de bouton (beep()).
+// Volume de l'alarme (D.alarmVol, mêmes niveaux) : appliqué au lancement de l'extrait sonore
+// de la sonnerie (il multiplie l'amplitude des échantillons) ; le volume général est restauré
+// par stopRinging() et avant chaque bip de bouton (beep()).
 void applyAlarmVolume() { M5.Speaker.setVolume(VOL_LEVELS[D.alarmVol]); }
 uint8_t diffSel = 1;
 
-// Réglage de l'heure et de la date
+// Réglage de l'heure
 // Champs : 0 heures, 1 minutes, 2 jour, 3 mois, 4 année (2 chiffres, 24..99 = 2024..2099,
 // plage acceptée par rtc::readRtc()). B passe au champ suivant, le dernier valide le tout.
 uint8_t csField = 0, csH = 12, csM = 0;
@@ -153,7 +172,7 @@ void vibrate(uint32_t ms) {
   vibStart = millis();
   vibDur = ms > VIB_MAX_MS ? VIB_MAX_MS : ms;
   vibOn = true;
-  M5.Power.setVibration(160);
+  M5.Power.setVibration(160);   // moteur de vibration du Core2 (piloté par le PMIC via M5Unified)
 }
 // Bip court non bloquant : M5.Speaker.tone() rend la main immédiatement (lecture gérée
 // par la tâche audio de M5Unified) ; un nouveau bip remplace le précédent.
@@ -322,6 +341,7 @@ void drawGift() {
 }
 
 void showStepsCounter() { lcd::setSteps(D.steps); }
+// Délai propre au mode ÉCO (ECO_SCREEN_OFF_MS), SCREEN_OFF_MS sinon.
 void armScreenOff() { offAt = millis() + (D.eco ? ECO_SCREEN_OFF_MS : SCREEN_OFF_MS); }
 
 // ------------------------------------------------------------------ déclarations
@@ -874,7 +894,7 @@ uint32_t actionDelayFor(St s) {
 
 // ------------------------------------------------------------------ menus
 void goBackToPet() {
-  setSel = 1;
+  setSel = SET_DIFF;
   clearAll();
   resetGiven();
   menuSel = 0;
@@ -930,8 +950,8 @@ const Glyph GLYPHS[] = {
   {'A', 3, {7, 5, 7, 5, 5}}, {'L', 3, {4, 4, 4, 4, 7}}, {'M', 5, {17, 27, 21, 17, 17}},
   {'O', 4, {6, 9, 9, 9, 6}}, {'N', 4, {9, 13, 11, 9, 9}},
   {'E', 3, {7, 4, 6, 4, 7}}, {'S', 3, {7, 4, 7, 1, 7}}, {'F', 3, {7, 4, 6, 4, 4}},
-  {'U', 3, {5, 5, 5, 5, 7}}, {'?', 3, {7, 1, 2, 0, 2}}, {' ', 1, {0, 0, 0, 0, 0}},
-  {'C', 3, {7, 4, 4, 4, 7}}, {'D', 3, {6, 5, 5, 5, 6}}, {'V', 3, {5, 5, 5, 5, 2}},
+  {'U', 3, {5, 5, 5, 5, 7}}, {'?', 3, {7, 1, 2, 0, 2}}, {'C', 3, {7, 4, 4, 4, 7}},
+  {'D', 3, {6, 5, 5, 5, 6}}, {'V', 3, {5, 5, 5, 5, 2}},
   // Minuscules (page THEME : « Color », « Dark ») : hauteur d'x sur les 3 lignes du bas
   {'o', 3, {0, 0, 7, 5, 7}}, {'l', 1, {1, 1, 1, 1, 1}}, {'r', 3, {0, 0, 7, 4, 4}},
   {'a', 3, {0, 0, 3, 5, 7}}, {'k', 3, {4, 4, 5, 6, 5}},
@@ -939,6 +959,33 @@ const Glyph GLYPHS[] = {
   {'3', 3, {7, 1, 7, 1, 7}}, {'4', 3, {5, 5, 7, 1, 1}}, {'6', 3, {7, 4, 7, 5, 7}},
   {'8', 3, {7, 5, 7, 5, 7}}, {'9', 3, {7, 5, 7, 1, 7}}, {':', 1, {0, 1, 0, 1, 0}},
   {'-', 3, {0, 0, 7, 0, 0}}, {'P', 3, {7, 5, 7, 4, 4}},
+  // Page TIMEZONE : signe du décalage (« UTC+1 », « +1H ») et Z du titre
+  {'+', 3, {0, 2, 7, 2, 0}}, {'Z', 3, {7, 1, 2, 4, 7}},
+  // Page WIFI : W, point (adresse IP), espace, minuscules du SSID / mot de passe du point d'accès
+  {'W', 5, {17, 17, 21, 21, 10}}, {'.', 1, {0, 0, 0, 0, 1}}, {' ', 1, {0, 0, 0, 0, 0}},
+  {'p', 3, {0, 6, 5, 6, 4}}, {'c', 3, {0, 0, 3, 4, 3}}, {'e', 3, {0, 2, 5, 6, 3}},
+  {'t', 3, {2, 7, 2, 2, 1}}, {'i', 1, {1, 0, 1, 1, 1}}, {'h', 3, {4, 4, 6, 5, 5}},
+  {'u', 3, {0, 0, 5, 5, 7}},
+  // Page WIFI (point d'accès) : barre oblique de l'étiquette « AP ID/PASS »
+  {'/', 3, {1, 1, 2, 4, 4}},
+  // Page WIFI (station) : SSID quelconque, reste de l'ASCII imprimable (0x20..0x7E). Minuscules
+  // à jambage (g, j, q, y) sur les lignes 1-4 comme « p » ; autres minuscules comme « o ».
+  {'J', 3, {1, 1, 1, 5, 7}}, {'K', 3, {5, 5, 6, 5, 5}}, {'Q', 4, {6, 9, 9, 10, 5}},
+  {'X', 3, {5, 5, 2, 5, 5}}, {'Y', 3, {5, 5, 2, 2, 2}},
+  {'b', 3, {4, 4, 6, 5, 6}}, {'d', 3, {1, 1, 3, 5, 3}}, {'f', 3, {3, 4, 6, 4, 4}},
+  {'g', 3, {0, 3, 5, 3, 6}}, {'j', 2, {1, 0, 1, 1, 2}}, {'m', 5, {0, 0, 26, 21, 21}},
+  {'n', 3, {0, 0, 6, 5, 5}}, {'q', 3, {0, 3, 5, 3, 1}}, {'s', 3, {0, 0, 3, 2, 6}},
+  {'v', 3, {0, 0, 5, 5, 2}}, {'w', 5, {0, 0, 17, 21, 10}}, {'x', 3, {0, 0, 5, 2, 5}},
+  {'y', 3, {0, 5, 5, 2, 4}}, {'z', 3, {0, 0, 7, 2, 7}},
+  {'!', 1, {1, 1, 1, 0, 1}}, {'"', 3, {5, 5, 0, 0, 0}}, {'#', 5, {10, 31, 10, 31, 10}},
+  {'$', 3, {3, 6, 2, 3, 6}}, {'&', 4, {4, 10, 4, 10, 5}}, {'\'', 1, {1, 1, 0, 0, 0}},
+  {'(', 2, {1, 2, 2, 2, 1}}, {')', 2, {2, 1, 1, 1, 2}}, {'*', 3, {0, 5, 2, 5, 0}},
+  {',', 2, {0, 0, 0, 1, 2}}, {';', 2, {0, 1, 0, 1, 2}}, {'<', 3, {1, 2, 4, 2, 1}},
+  {'=', 3, {0, 7, 0, 7, 0}}, {'>', 3, {4, 2, 1, 2, 4}}, {'@', 4, {6, 9, 11, 8, 7}},
+  {'[', 2, {3, 2, 2, 2, 3}}, {'\\', 3, {4, 4, 2, 1, 1}}, {']', 2, {3, 1, 1, 1, 3}},
+  {'^', 3, {2, 5, 0, 0, 0}}, {'_', 3, {0, 0, 0, 0, 7}}, {'`', 2, {2, 1, 0, 0, 0}},
+  {'{', 3, {3, 2, 4, 2, 3}}, {'|', 1, {1, 1, 1, 1, 1}}, {'}', 3, {6, 2, 1, 2, 6}},
+  {'~', 4, {0, 5, 10, 0, 0}},
 };
 void drawText(const char* t, int x, int y) {
   for (; *t; ++t)
@@ -960,11 +1007,76 @@ int textWidth(const char* t) {
   return w > 0 ? w - 1 : 0;
 }
 void drawTextCentered(const char* t, int y) { drawText(t, (ANIM_W - textWidth(t)) / 2, y); }
+// Pointillée de l'en-tête OPTIONS (ligne 6) : les images d'origine ont les points x = 0..30 pairs
+// puis 33 et 35 (décalés d'un pixel, 32 absent). On la redessine au pas régulier de 2 :
+// x = 0, 2, ..., 34 allumés, impairs éteints (18 points, tous dans la grille 36 x 30).
+void fixSettingsDots() {
+  for (int x = 0; x < ANIM_W; ++x) lcd::setPixel(x, 6, (x % 2) == 0);
+}
+// Flèche des images d'origine des réglages (F_SETTINGS_*, F_SETTINGSREL_*, F_SETTINGSBACKUP_*) :
+// trait coudé qui part de la 1re ligne de menu et monte vers le coin haut droit. Pixels
+// (grille 36 x 30) : pointe et tige lignes 0-5 x = 31..35, raccord sur la pointillée ligne 6
+// (x = 29 et x = 31 ; les points x = 0..30 pairs, 33 et 35 restent, comme sur F_SETTINGSDIFF_*),
+// trait vertical x = 28 lignes 7-10 et trait horizontal ligne 10 x = 25..27.
+// À appeler juste après l'image ou l'en-tête, AVANT les textes (LIMITLESS occupe x = 3..35 ligne 8-12).
+void eraseSettingsArrow() {
+  for (int y = 0; y <= 5; ++y)
+    for (int x = 31; x < ANIM_W; ++x) lcd::setPixel(x, y, false);
+  lcd::setPixel(29, 6, false);
+  lcd::setPixel(31, 6, false);
+  for (int y = 7; y <= 10; ++y) lcd::setPixel(28, y, false);
+  for (int x = 25; x <= 27; ++x) lcd::setPixel(x, 10, false);
+  fixSettingsDots();
+}
+// En-tête commun des pages de réglages (OPTIONS + pointillée, lignes 0-7), sans la flèche.
+// Les images d'origine (F_SETTINGS_*, F_SETTINGSBACKUP_*, F_SETTINGSREL_*) ne tracent que
+// « OPTION » en pixels (lignes 0-4 : O 1..3, P 5..7, T 9..11, I 13, O 15..17, N 19..21) ;
+// le « S » final est ajouté ici avec la police 3 x 5 (x = 23..25, lignes 0-4), sans toucher
+// aux images. Grille 36 x 30 : « OPTIONS » x = 1..25 ; x = 26..35 restent libres lignes 0-5
+// (la flèche x = 31..35 est effacée avant), ligne 5 vide, pointillée ligne 6 inchangée.
+constexpr int SET_HEADER_S_X = 23;
+void drawSettingsHeader() {
+  blitRect(F_SETTINGS_RELDROP, 0, 0, ANIM_W, 8, 0, 0);
+  eraseSettingsArrow();
+  drawText("S", SET_HEADER_S_X, 0);                         // OPTION -> OPTIONS
+}
+// Pages DIFF LEVEL et REL DROP : les images d'origine (F_SETTINGS_DIFFLEVEL / F_SETTINGS_RELDROP)
+// sont une liste de 3 lignes « RESET » (8-12), « DIFF-LEVEL » (16-20), « REL-DROP » (24-28) avec
+// le curseur sur la ligne choisie. La 1re ligne « RESET » (ancienne page de remise à zéro du compteur
+// de pas) n'est plus affichée : même mise en page que les autres pages, en-tête OPTIONS puis
+// « > DIFF-LEVEL » ou « > REL-DROP » ligne 8, texte copié de l'image d'origine.
+// Grille 36 x 30 : « DIFF-LEVEL » x = 5..32, « REL-DROP » x = 5..33, lignes 8-12.
+constexpr int SET_DIFF_TEXT_Y = 16, SET_REL_TEXT_Y = 24;   // lignes du texte dans les images d'origine
+void drawSettingsTitle(uint16_t f, int srcY) {
+  blitRect(f, 5, srcY, ANIM_W - 5, 5, 5, 8);
+}
+void showDiffLevelSetting() {
+  still(BLANK);
+  drawSettingsHeader();                                     // en-tête (sans curseur ni flèche)
+  blitRect(F_SETTINGSBACKUP_SOUND, 0, 17, 3, 3, 0, 9);       // curseur « > »
+  drawSettingsTitle(F_SETTINGS_DIFFLEVEL, SET_DIFF_TEXT_Y);
+}
+void showRelDropSetting() {
+  still(BLANK);
+  drawSettingsHeader();                                     // en-tête (sans curseur ni flèche)
+  blitRect(F_SETTINGSBACKUP_SOUND, 0, 17, 3, 3, 0, 9);       // curseur « > »
+  drawSettingsTitle(F_SETTINGS_RELDROP, SET_REL_TEXT_Y);
+}
+// Sous-page REL DROP (B sur REL DROP) : images F_SETTINGSREL_ON / OFF sans leur 1re ligne « RESET »
+// ni leur ligne « REL-DROP » du bas : en-tête OPTIONS, titre « REL-DROP » ligne 8 (sans curseur),
+// puis l'interrupteur ON / OFF d'origine avec son curseur « > », lignes 15-20 (x = 3..29), inchangé.
+void showRelToggle() {
+  const uint16_t f = D.relOn ? F_SETTINGSREL_ON : F_SETTINGSREL_OFF;
+  still(BLANK);
+  drawSettingsHeader();                                     // en-tête (sans curseur ni flèche)
+  drawSettingsTitle(f, SET_REL_TEXT_Y);
+  blitRect(f, 0, 13, ANIM_W, 9, 0, 13);                     // interrupteur + curseur, lignes 13-21
+}
 // Page luminosité (après ALARM VOL), même mise en page : en-tête OPTIONS, « > BRIGHT » puis le
 // niveau en % en dessous. B fait défiler 25 -> 50 -> 75 -> 100 -> 25 %.
 void showBrightSetting() {
   still(BLANK);
-  blitRect(F_SETTINGS_RELDROP, 0, 0, ANIM_W, 8, 0, 0);       // en-tête (sans curseur)
+  drawSettingsHeader();                                     // en-tête (sans curseur ni flèche)
   blitRect(F_SETTINGSBACKUP_SOUND, 0, 17, 3, 3, 0, 9);       // curseur « > » de la ligne SOUND
   drawText("BRIGHT", 5, 8);
   char buf[5];
@@ -975,7 +1087,7 @@ void showBrightSetting() {
 // en dessous, le volume en %, comme la page BRIGHT. B : 0 -> 25 -> 50 -> 75 -> 100 -> 0 %.
 void showSoundSetting() {
   still(BLANK);
-  blitRect(F_SETTINGS_RELDROP, 0, 0, ANIM_W, 8, 0, 0);       // en-tête (sans curseur)
+  drawSettingsHeader();                                     // en-tête (sans curseur ni flèche)
   blitRect(F_SETTINGSBACKUP_SOUND, 0, 16, 24, 5, 0, 8);      // > SOUND, 1re ligne
   char buf[5];
   snprintf(buf, sizeof(buf), "%u%%", (unsigned)VOL_PCT[D.vol]);
@@ -986,7 +1098,7 @@ void showSoundSetting() {
 // Grille 36 x 30 : « VOL » x = 5..16, valeur à x = 19 (« 100% » : x = 19..33), lignes 16-20.
 void showAlarmVolSetting() {
   still(BLANK);
-  blitRect(F_SETTINGS_RELDROP, 0, 0, ANIM_W, 8, 0, 0);       // en-tête (sans curseur)
+  drawSettingsHeader();                                     // en-tête (sans curseur ni flèche)
   blitRect(F_SETTINGSBACKUP_SOUND, 0, 17, 3, 3, 0, 9);       // curseur « > »
   drawText("ALARM", 5, 8);
   drawText("VOL", 5, 16);
@@ -998,7 +1110,7 @@ void showAlarmVolSetting() {
 // ON / OFF en dessous. B active / désactive l'objectif de pas.
 void showLimitSetting() {
   still(BLANK);
-  blitRect(F_SETTINGS_RELDROP, 0, 0, ANIM_W, 8, 0, 0);       // en-tête (sans curseur)
+  drawSettingsHeader();                                     // en-tête (sans curseur ni flèche)
   blitRect(F_SETTINGSBACKUP_SOUND, 0, 17, 3, 3, 0, 9);       // curseur « > »
   drawText("LIMITLESS", 3, 8);
   drawText(D.limitless ? "ON" : "OFF", 5, 16);
@@ -1007,7 +1119,7 @@ void showLimitSetting() {
 // en dessous. B active / désactive l'économie d'énergie (assombrissement, light sleep...).
 void showEcoSetting() {
   still(BLANK);
-  blitRect(F_SETTINGS_RELDROP, 0, 0, ANIM_W, 8, 0, 0);       // en-tête (sans curseur)
+  drawSettingsHeader();                                     // en-tête (sans curseur ni flèche)
   blitRect(F_SETTINGSBACKUP_SOUND, 0, 17, 3, 3, 0, 9);       // curseur « > »
   drawText("ECO", 5, 8);
   drawText(D.eco ? "ON" : "OFF", 5, 16);
@@ -1016,43 +1128,213 @@ void showEcoSetting() {
 // « Dark » en dessous. B bascule entre les deux ; la palette change aussitôt.
 void showThemeSetting() {
   still(BLANK);
-  blitRect(F_SETTINGS_RELDROP, 0, 0, ANIM_W, 8, 0, 0);       // en-tête (sans curseur)
+  drawSettingsHeader();                                     // en-tête (sans curseur ni flèche)
   blitRect(F_SETTINGSBACKUP_SOUND, 0, 17, 3, 3, 0, 9);       // curseur « > »
   drawText("THEME", 5, 8);
   drawText(D.darkTheme ? "Dark" : "Color", 5, 16);
 }
-// Page RESET ALL (après THEME) : efface toute la partie comme le reset de fin de partie.
-// 1er B affiche « SURE? », 2e B appelle restartTamagotchi(), A ou C annule.
-void showResetAllSetting() {
+// Page WIFI MODE (après THEME, avant WIFI) : en-tête OPTIONS, « > WIFI » puis « MODE » et
+// le libellé du mode en dessous (AUTO, FORCE OFF, FORCE ON). B fait défiler D.wifiMode
+// AUTO -> OFF -> ON -> AUTO (voir wifi_config.h) :
+//   AUTO : Wi-Fi sur USB seulement (défaut) ;
+//   OFF  : Wi-Fi toujours coupé, même sur USB ;
+//   ON   : Wi-Fi aussi sur batterie si > 20 % (coupé à 20 % ou moins, repart à 25 %).
+// Pris en compte au tour suivant de wifi_config::loop() (OFF : radio coupée aussitôt).
+// « WIFI MODE » sur une ligne ferait 34 px (x = 5..38) : déborde de la grille, d'où 2 lignes.
+// Grille 36 x 30 (police 3 x 5, largeur variable : A, U, T, F, D, E 3 px, O, N 4 px, M 5 px,
+// 1 px d'espace) :
+//   lignes 0-7   en-tête OPTIONS + pointillée (ligne 6), curseur x = 0..2 lignes 9-11
+//   lignes 8-12  « WIFI »  x = 5..17
+//   lignes 16-20 « MODE »  x = 5..22 (M 5..9, O 11..14, D 16..18, E 20..22)
+//   lignes 23-27 libellé du mode, pas de curseur sur cette ligne :
+//     « AUTO »      16 px, x = 5..20 ;
+//     « FORCE OFF » 35 px (F3 O4 R3 C3 E3 espace1 O4 F3 F3 + 8 px d'écart), x = 0..34
+//                   (à x = 5 il irait jusqu'à 39 : hors grille) ;
+//     « FORCE ON »  32 px (F3 O4 R3 C3 E3 espace1 O4 N4 + 7 px d'écart), x = 0..31
+//                   (à x = 5 il irait jusqu'à 36 : hors grille) ;
+//   lignes 28-29 libres
+void showWifiForceSetting() {
+  static const char* const LABEL[WIFI_SET_COUNT] = {"AUTO", "FORCE OFF", "FORCE ON"};   // index WIFI_SET_*
+  static const int8_t LABEL_X[WIFI_SET_COUNT] = {5, 0, 0};   // FORCE OFF / ON trop larges à x = 5
   still(BLANK);
-  blitRect(F_SETTINGS_RELDROP, 0, 0, ANIM_W, 8, 0, 0);       // en-tête (sans curseur)
+  drawSettingsHeader();                                     // en-tête (sans curseur ni flèche)
   blitRect(F_SETTINGSBACKUP_SOUND, 0, 17, 3, 3, 0, 9);       // curseur « > »
-  drawText("RESET ALL", 3, 8);
-  if (resetAllConfirm) drawText("SURE?", 5, 16);
+  drawText("WIFI", 5, 8);
+  drawText("MODE", 5, 16);
+  const uint8_t m = D.wifiMode < WIFI_SET_COUNT ? D.wifiMode : WIFI_SET_AUTO;
+  drawText(LABEL[m], LABEL_X[m], 23);
+}
+// Page RESET (dernière page, après WIFI) : en-tête OPTIONS, titre « RESET » puis les deux choix
+// « STEP » et « ALL » ; le curseur « > » est devant le choix sélectionné (pas devant le titre).
+// Après un 1er B sur ALL, « SURE? » à la place de « ALL ».
+// Grille 36 x 30 (police 3 x 5, 4 px par caractère) :
+//   lignes 0-7   en-tête OPTIONS + pointillée (ligne 6)
+//   lignes 8-12  « RESET » x = 5..23
+//   lignes 16-20 « STEP »  x = 5..19, curseur x = 0..2 lignes 17-19 si sélectionné
+//   lignes 23-27 « ALL »   x = 5..15 (« SURE? » x = 5..23), curseur x = 0..2 lignes 24-26
+void showResetSetting() {
+  static const int ITEM_Y[] = {16, 23};
+  still(BLANK);
+  drawSettingsHeader();                                     // en-tête (sans curseur ni flèche)
+  drawText("RESET", 5, 8);
+  drawText("STEP", 5, ITEM_Y[RESET_SEL_STEP]);
+  drawText(resetAllPending ? "SURE?" : "ALL", 5, ITEM_Y[RESET_SEL_ALL]);
+  blitRect(F_SETTINGSBACKUP_SOUND, 0, 17, 3, 3, 0, ITEM_Y[resetSel] + 1);   // curseur « > »
+}
+// Page WIFI (après WIFI MODE, avant RESET), lecture seule (B sans effet) :
+//   point d'accès (wifi_config::apActive()) : SSID et mot de passe ensemble, sans curseur,
+//     en-tête complet comme les autres pages. Grille 36 x 30 :
+//       lignes 0-7   en-tête OPTIONS + pointillée (ligne 6), sans la flèche (eraseSettingsArrow())
+//       ligne 8      libre
+//       lignes 9-13  « AP ID/PASS » (x = 0..34)
+//       lignes 16-20 WIFI_AP_SSID  (« Pikachu »  : x = 5..29)
+//       lignes 23-27 WIFI_AP_PASS  (« pikapika » : x = 5..31) ; lignes 28-29 libres.
+//     Constantes de config.h passées à WiFi.softAP() par startAp() ; une valeur de plus de
+//     31 px (x > 35) serait tronquée.
+//   station connectée (wifi_config::staIp() et staSsid()) : en-tête complet, puis
+//       lignes 8-12   curseur « > » (x = 0..2, lignes 9-11) + SSID (zone x = 5..35, 31 px) ;
+//       lignes 13-15  libres
+//       lignes 16-20  adresse IP complète (zone x = 5..35, 31 px) ; lignes 21-29 libres.
+//     Texte plus large que sa zone : défilement vers la gauche (WifiMarquee, wifiMarqueeTick()),
+//     chaque ligne indépendamment ; sinon texte fixe.
+//   sinon (radio coupée, scan, connexion en cours) : « > WIFI » ligne 8, « OFFLINE » ligne 16.
+// dynamicScreens() la redessine quand le mode Wi-Fi, l'adresse IP ou le SSID change (wifiInfoSig()).
+uint64_t wifiInfoSig() {
+  uint8_t ip[4];
+  if (wifi_config::apActive()) return 2ULL << 32;
+  if (wifi_config::staIp(ip)) {
+    char ssid[33];
+    uint32_t h = 0;                                          // empreinte du SSID (bits 34..63)
+    if (wifi_config::staSsid(ssid, sizeof(ssid)))
+      for (const char* p = ssid; *p; ++p) h = h * 31 + (uint8_t)*p;
+    return ((uint64_t)(h & 0x3FFFFFFFu) << 34) | (1ULL << 32) |
+           ((uint32_t)ip[0] << 24) | ((uint32_t)ip[1] << 16) | ((uint32_t)ip[2] << 8) | ip[3];
+  }
+  return 0;
+}
+// SSID prêt à afficher (police 3x5) : caractère sans glyphe (contrôle, ou caractère UTF-8
+// multi-octets, compté une seule fois) remplacé par « ? ». Pas de troncature (défilement).
+void sanitizeSsid(const char* src, char* out, size_t n) {
+  size_t k = 0;
+  for (const char* p = src; *p && k + 1 < n; ++p) {
+    const uint8_t c = (uint8_t)*p;
+    if (c >= 0x80 && c <= 0xBF) continue;                    // suite d'un caractère UTF-8
+    out[k++] = (c >= 0x20 && c <= 0x7E) ? (char)c : '?';
+  }
+  out[k] = 0;
+}
+// Page WIFI (station) : ligne de texte dans la zone x = WIFI_LINE_X..ANIM_W-1 (31 px), 5 lignes
+// de haut. Plus large que la zone : défilement vers la gauche de 1 px toutes les
+// WIFI_SCROLL_STEP_MS, arrêt WIFI_SCROLL_HOLD_START_MS au début, WIFI_SCROLL_HOLD_END_MS quand
+// la fin du texte atteint le bord droit, puis retour au début. Pixels hors zone jamais allumés.
+constexpr int WIFI_LINE_X = 5, WIFI_LINE_W = ANIM_W - WIFI_LINE_X;   // 31 px
+constexpr uint32_t WIFI_SCROLL_STEP_MS = 200, WIFI_SCROLL_HOLD_START_MS = 1200,
+                   WIFI_SCROLL_HOLD_END_MS = 800;
+struct WifiMarquee {
+  char text[33];
+  int y;          // 1re ligne de la grille (8 : SSID, 16 : IP)
+  int w;          // largeur du texte en px (textWidth())
+  int off;        // décalage vers la gauche en px (0..w - WIFI_LINE_W)
+  uint32_t at;    // millis() du dernier changement
+};
+WifiMarquee wifiLines[2];
+bool wifiScrollOn = false;   // page WIFI en station connectée
+// Texte décalé de off px vers la gauche, découpé à la zone [x0, ANIM_W - 1] ; zone effacée avant.
+void drawWifiLine(const WifiMarquee& m) {
+  for (int y = m.y; y < m.y + 5; ++y)
+    for (int x = WIFI_LINE_X; x < ANIM_W; ++x) lcd::setPixel(x, y, false);
+  int x = WIFI_LINE_X - m.off;
+  for (const char* t = m.text; *t && x < ANIM_W; ++t)
+    for (const Glyph& g : GLYPHS) {
+      if (g.c != *t) continue;
+      for (int row = 0; row < 5; ++row)
+        for (int col = 0; col < g.w; ++col) {
+          const int px = x + col;
+          if (px >= WIFI_LINE_X && px < ANIM_W && (g.r[row] & (1 << (g.w - 1 - col))))
+            lcd::setPixel(px, m.y + row, true);
+        }
+      x += g.w + 1;
+      break;
+    }
+}
+void wifiLineInit(WifiMarquee& m, const char* t, int y, uint32_t now) {
+  snprintf(m.text, sizeof(m.text), "%s", t);
+  m.y = y;
+  m.w = textWidth(m.text);
+  m.off = 0;
+  m.at = now;
+  drawWifiLine(m);
+}
+// Appelée par dynamicScreens() : avance chaque ligne trop large d'un pas si son délai est écoulé.
+void wifiMarqueeTick(uint32_t now) {
+  for (WifiMarquee& m : wifiLines) {
+    const int maxOff = m.w - WIFI_LINE_W;
+    if (maxOff <= 0) continue;                               // tient dans la zone : fixe
+    const uint32_t wait = m.off == 0 ? WIFI_SCROLL_HOLD_START_MS
+                        : m.off >= maxOff ? WIFI_SCROLL_HOLD_END_MS : WIFI_SCROLL_STEP_MS;
+    if (now - m.at < wait) continue;
+    m.at = now;
+    m.off = m.off >= maxOff ? 0 : m.off + 1;
+    drawWifiLine(m);
+  }
+}
+void showWifiSetting() {
+  still(BLANK);
+  constexpr int X = 5;
+  wifiShownSig = wifiInfoSig();
+  wifiScrollOn = false;
+  uint8_t ip[4];
+  if (wifi_config::apActive()) {
+    drawSettingsHeader();                                     // en-tête (avec pointillés, sans curseur ni flèche)
+    drawText("AP ID/PASS", 0, 9);                             // sans curseur « > »
+    drawText(WIFI_AP_SSID, X, 16);
+    drawText(WIFI_AP_PASS, X, 23);
+    return;
+  }
+  drawSettingsHeader();                                     // en-tête (sans curseur ni flèche)
+  blitRect(F_SETTINGSBACKUP_SOUND, 0, 17, 3, 3, 0, 9);       // curseur « > »
+  if (wifi_config::staIp(ip)) {
+    char ssid[33], shown[33];
+    if (!wifi_config::staSsid(ssid, sizeof(ssid))) ssid[0] = 0;
+    sanitizeSsid(ssid, shown, sizeof(shown));
+    char buf[16];
+    snprintf(buf, sizeof(buf), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
+    const uint32_t now = millis();
+    wifiLineInit(wifiLines[0], shown, 8, now);               // SSID, lignes 8-12
+    wifiLineInit(wifiLines[1], buf, 16, now);                // adresse IP, lignes 16-20
+    wifiScrollOn = true;
+  } else {
+    drawText("WIFI", X, 8);
+    drawText("OFFLINE", X, 16);
+  }
 }
 void showSettings() {
-  static const uint16_t S[] = {F_SETTINGS_RESET, F_SETTINGS_DIFFLEVEL, F_SETTINGS_RELDROP};
-  if (setSel == SET_SOUND) showSoundSetting();
+  resetAllPending = false;             // tout changement de page annule la confirmation
+  resetSel = RESET_SEL_STEP;           // arrivée sur la page RESET : curseur sur STEP
+  if (setSel == SET_RESET) showResetSetting();
+  else if (setSel == SET_SOUND) showSoundSetting();
   else if (setSel == SET_ALARM_VOL) showAlarmVolSetting();
   else if (setSel == SET_BRIGHT) showBrightSetting();
   else if (setSel == SET_LIMIT) showLimitSetting();
   else if (setSel == SET_ECO) showEcoSetting();
   else if (setSel == SET_THEME) showThemeSetting();
-  else if (setSel == SET_RESETALL) showResetAllSetting();
-  else still(S[setSel]);
+  else if (setSel == SET_WIFI) showWifiSetting();
+  else if (setSel == SET_WIFI_FORCE) showWifiForceSetting();
+  else if (setSel == SET_REL) showRelDropSetting();
+  else showDiffLevelSetting();                                 // SET_DIFF
 }
 // Ouverture des réglages (page DIFF LEVEL), commune à l'icône 3 + B et à C long.
 void openSettings() {
   clearAll();
   mode = Mode::SETTINGS;
-  setSel = 1;
-  resetAllConfirm = false;
+  setSel = SET_DIFF;
   showSettings();
 }
 void showDiff(bool selected) {
   static const uint16_t N[] = {F_SETTINGSDIFF_EASY, F_SETTINGSDIFF_MEDIUM, F_SETTINGSDIFF_HARD};
   static const uint16_t S[] = {F_SETTINGSDIFF_EASYSELECTED, F_SETTINGSDIFF_MEDIUMSELECTED, F_SETTINGSDIFF_HARDSELECTED};
   still(selected ? S[diffSel] : N[diffSel]);
+  fixSettingsDots();                                       // pointillée au pas régulier
 }
 
 // ------------------------------------------------------------------ alarme
@@ -1108,8 +1390,7 @@ void alarmLoop() {
   const uint32_t period = el / ALARM_PERIOD_MS;
   if (period != ringPeriod) { ringPeriod = period; ringVibDone = false; }
   if (!ringVibDone) { ringVibDone = true; vibrate(ALARM_VIB_MS); }   // début de chaque motif
-  // Son : extrait ALARM_PCM lu en boucle par la tâche audio de M5Unified (non
-  // bloquant) jusqu'à stopRinging().
+  // Son : extrait ALARM_PCM lu en boucle par la tâche audio (non bloquant) jusqu'à stopRinging().
   // Volume dédié de la page ALARM VOL (D.alarmVol), rien à 0 % (la vibration reste).
   // Relancé si plus rien ne joue (1er passage, ou un bip a remplacé la lecture).
   // power::playPcm() rallume l'ampli (wake() a déjà remis le CPU à CPU_MHZ_ACTIVE).
@@ -1228,6 +1509,47 @@ void timerLoop() {
   }
 }
 
+// ------------------------------------------------------------------ fuseau horaire
+// Page TIMEZONE (4e page du menu horloge, C depuis TIMER) : décalage UTC courant (D.tzOffset,
+// clé NVS "tz", TZ_OFFSET_MIN_H..TZ_OFFSET_MAX_H, défaut UTC+1). B ouvre le sous-menu :
+//   « -1H », « +1H », « RETOUR » ; A / C déplacent le curseur « > », B exécute le choix.
+//   -1H / +1H : décalage modifié (bornes respectées), enregistré en NVS et affiché aussitôt ;
+//   la synchronisation NTP l'utilise (wifi_config::timezoneChanged(), voir wifi_config.h).
+//   RETOUR ou A long : retour à la page TIMEZONE.
+// Pas de changement d'heure automatique : heure d'été de Paris = UTC+2 (+1H au printemps,
+// -1H à l'automne).
+uint8_t tzSel = 0;                        // 0 « -1H », 1 « +1H », 2 « RETOUR »
+constexpr uint8_t TZ_SEL_LAST = 2;
+void tzLabel(char* buf, size_t n) { snprintf(buf, n, "UTC%+d", (int)D.tzOffset); }   // UTC+1, UTC-5
+// Grille 36 x 30 : « TIMEZONE » ligne 4, décalage centré ligne 12 (même mise en page que TIMER).
+void drawTzPage() {
+  lcd::clear();
+  drawTextCentered("TIMEZONE", 4);
+  char buf[8];
+  tzLabel(buf, sizeof(buf));
+  drawTextCentered(buf, 12);
+}
+// Sous-menu : décalage centré ligne 1, puis les 3 choix lignes 9, 16, 23 (x = 5) et le curseur
+// « > » de la page des réglages devant le choix sélectionné (x = 0..2, comme les réglages).
+void drawTzMenu() {
+  static const char* const ITEMS[] = {"-1H", "+1H", "RETOUR"};
+  static const int ITEM_Y[] = {9, 16, 23};
+  lcd::clear();
+  char buf[8];
+  tzLabel(buf, sizeof(buf));
+  drawTextCentered(buf, 1);
+  for (uint8_t i = 0; i <= TZ_SEL_LAST; ++i) drawText(ITEMS[i], 5, ITEM_Y[i]);
+  blitRect(F_SETTINGSBACKUP_SOUND, 0, 17, 3, 3, 0, ITEM_Y[tzSel] + 1);   // curseur « > »
+}
+void openTzPage() { clearAll(); mode = Mode::TZONE; drawTzPage(); }
+void openTzMenu() { clearAll(); mode = Mode::TZONE_SET; tzSel = 0; drawTzMenu(); }
+void tzAdjust(int dir) {
+  const int v = D.tzOffset + dir;
+  if (v < TZ_OFFSET_MIN_H || v > TZ_OFFSET_MAX_H) return;   // borne atteinte : inchangé
+  D.tzOffset = (int8_t)v;
+  storage::saveNow();
+  wifi_config::timezoneChanged();
+}
 
 // ------------------------------------------------------------------ jeu (machine à sous)
 // Portage de rouletteGame() / showResults() / enterButton() 'game' de script.js.
@@ -1384,7 +1706,7 @@ void reelTick(int r) {
     uint8_t s = reelSym(r);
     bool ok = x.stop && (x.forced < 0 || x.forced == s);
     if (ok && r == 2) {
-      // Rouleau 3 : attend l'arrêt effectif des rouleaux 1 et 2, et refuse un
+      // Rouleau 3 : attend l'arrêt effectif des rouleaux 1 et 2 (voir rapport), et refuse un
       // second 777 tant que le cookie has_win_777 est actif.
       ok = !R[0].run && !R[1].run &&
            !(win777Active() && s == SYM_SEVEN && reelSym(0) == SYM_SEVEN && reelSym(1) == SYM_SEVEN);
@@ -1537,8 +1859,7 @@ void onB() {
       else if (givenAmount() <= D.watts) giftGive();
       break;
     case Mode::SETTINGS:
-      if (setSel == 0) { D.steps = 0; storage::saveNow(); showStepsCounter(); beep(2000); }
-      else if (setSel == SET_SOUND) {
+      if (setSel == SET_SOUND) {
         D.vol = (D.vol + 1) % 5;
         applyVolume();
         storage::saveNow();
@@ -1572,17 +1893,24 @@ void onB() {
         storage::saveNow();
         showSettings();
       }
-      else if (setSel == SET_RESETALL) {
-        if (!resetAllConfirm) { resetAllConfirm = true; showSettings(); }   // 1er B : « SURE? »
-        else { resetAllConfirm = false; restartTamagotchi(); }             // 2e B : efface tout
+      else if (setSel == SET_RESET) {
+        if (resetSel == RESET_SEL_STEP) { D.steps = 0; storage::saveNow(); showStepsCounter(); beep(2000); }
+        else if (RESET_ALL_CONFIRM && !resetAllPending) { resetAllPending = true; showResetSetting(); }
+        else { resetAllPending = false; restartTamagotchi(); }   // comme l'écran de fin de partie
       }
-      else if (setSel == 2) { mode = Mode::SETTINGS_REL; still(D.relOn ? F_SETTINGSREL_ON : F_SETTINGSREL_OFF); }
+      else if (setSel == SET_WIFI) {}   // lecture seule : B sans effet (pas la page DIFF LEVEL)
+      else if (setSel == SET_WIFI_FORCE) {
+        D.wifiMode = (D.wifiMode + 1) % WIFI_SET_COUNT;   // AUTO -> OFF -> ON -> AUTO
+        storage::saveNow();
+        showSettings();
+      }
+      else if (setSel == SET_REL) { mode = Mode::SETTINGS_REL; showRelToggle(); }
       else { mode = Mode::SETTINGS_DIFF; diffSel = D.difficulty; showDiff(true); }
       break;
     case Mode::SETTINGS_REL:
       D.relOn = !D.relOn;
       storage::saveNow();
-      still(D.relOn ? F_SETTINGSREL_ON : F_SETTINGSREL_OFF);
+      showRelToggle();
       break;
     case Mode::SETTINGS_DIFF:
       D.difficulty = diffSel;
@@ -1632,6 +1960,14 @@ void onB() {
       armScreenOff();
       openTimerPage();
       break;
+    case Mode::TZONE: armScreenOff(); openTzMenu(); break;   // B : ouvre le sous-menu
+    case Mode::TZONE_SET:   // B : exécute le choix sélectionné
+      armScreenOff();
+      if (tzSel == 0) tzAdjust(-1);
+      else if (tzSel == 1) tzAdjust(+1);
+      else { openTzPage(); break; }   // RETOUR
+      drawTzMenu();
+      break;
     case Mode::PET:
     case Mode::STATE:
       if (st == St::BackFromLeft || st == St::Busy) break;
@@ -1662,6 +1998,11 @@ void onA() {   // précédent / retour
       if (asField == 0) asH = (asH + 23) % 24; else asM = (asM + 59) % 60;
       break;
     case Mode::TIMER: armScreenOff(); openAlarmPage(); break;   // page précédente : ALARM
+    case Mode::TZONE: armScreenOff(); openTimerPage(); break;   // page précédente : TIMER
+    case Mode::TZONE_SET:   // choix précédent
+      armScreenOff();
+      if (tzSel > 0) { tzSel--; drawTzMenu(); }
+      break;
     case Mode::TIMER_SET:
       if (tsField == 0) tsH = (tsH + 99) % 100; else tsM = (tsM + 59) % 60;
       break;
@@ -1673,13 +2014,16 @@ void onA() {   // précédent / retour
       else { gSel = gSel == 3 ? 0 : gSel - 1; gNotEnoughAt = 0; }
       break;
     case Mode::SETTINGS:
-      if (resetAllConfirm) { resetAllConfirm = false; showSettings(); }   // annule RESET ALL
-      else if (setSel > 0) { setSel--; showSettings(); }
+      // Page RESET, curseur sur ALL : A remonte sur STEP (et annule « SURE? ») ; sinon page précédente.
+      if (setSel == SET_RESET && resetSel == RESET_SEL_ALL) {
+        resetSel = RESET_SEL_STEP; resetAllPending = false; showResetSetting();
+      }
+      else if (setSel > SET_DIFF) { setSel--; showSettings(); }
       break;
     case Mode::SETTINGS_DIFF:
       if (diffSel > 0) { diffSel--; showDiff(diffSel == D.difficulty); }
       break;
-    case Mode::SETTINGS_REL: mode = Mode::SETTINGS; setSel = 2; showSettings(); break;
+    case Mode::SETTINGS_REL: mode = Mode::SETTINGS; setSel = SET_REL; showSettings(); break;
     case Mode::CLOCK_SET: csAdjust(-1); break;
     default: break;
   }
@@ -1699,7 +2043,10 @@ void onC() {   // suivant / menu
       else if (gSel == 2) gUnit = (gUnit + 1) % 10;
       break;
     case Mode::SETTINGS:
-      if (resetAllConfirm) { resetAllConfirm = false; showSettings(); }   // annule RESET ALL
+      // Page RESET (dernière) : C descend de STEP sur ALL ; sur ALL, C annule « SURE? ».
+      if (setSel == SET_RESET) {
+        resetSel = RESET_SEL_ALL; resetAllPending = false; showResetSetting();
+      }
       else if (setSel < SET_LAST) { setSel++; showSettings(); }
       break;
     case Mode::SETTINGS_DIFF:
@@ -1711,6 +2058,11 @@ void onC() {   // suivant / menu
       if (asField == 0) asH = (asH + 1) % 24; else asM = (asM + 1) % 60;
       break;
     case Mode::ALARM: armScreenOff(); openTimerPage(); break;   // page suivante : TIMER
+    case Mode::TIMER: armScreenOff(); openTzPage(); break;      // page suivante : TIMEZONE
+    case Mode::TZONE_SET:   // choix suivant
+      armScreenOff();
+      if (tzSel < TZ_SEL_LAST) { tzSel++; drawTzMenu(); }
+      break;
     case Mode::TIMER_SET:
       if (tsField == 0) tsH = (tsH + 1) % 100; else tsM = (tsM + 1) % 60;
       break;
@@ -1722,13 +2074,15 @@ void onALong() {   // retour (depuis n'importe quel sous-menu)
   switch (mode) {
     case Mode::GIFT: case Mode::SETTINGS: case Mode::CLOCK: case Mode::STATE: case Mode::ALARM:
     case Mode::TIMER:   // le minuteur continue en arrière-plan
+    case Mode::TZONE:
       goBackToPet();
       break;
+    case Mode::TZONE_SET: armScreenOff(); openTzPage(); break;   // retour à la page TIMEZONE
     case Mode::TIMER_SET: armScreenOff(); openTimerPage(); break;   // annule le réglage
     case Mode::ALARM_SET: armScreenOff(); openAlarmPage(); break;   // annule le réglage
     case Mode::GAME: gameExit(); break;   // sortie forcée, même pendant une partie
     case Mode::SETTINGS_REL: case Mode::SETTINGS_DIFF:
-      setSel = (mode == Mode::SETTINGS_REL) ? 2 : 1;
+      setSel = (mode == Mode::SETTINGS_REL) ? SET_REL : SET_DIFF;
       mode = Mode::SETTINGS;
       showSettings();
       break;
@@ -1752,7 +2106,7 @@ void onBLong() {   // bouton STATE de l'original (amitié + total des pas)
     if (tst == TSt::IDLE) startTimerSetting();
     else { timerCancel(); armScreenOff(); drawTimerPage(); }
   } else if (mode == Mode::END) {
-    restartTamagotchi();   // fin de partie : appui long sur B = nouvelle partie
+    restartTamagotchi();   // fin de partie : appui long sur B = nouvelle partie (avant : écran bloqué)
   }
 }
 
@@ -1799,6 +2153,12 @@ void dynamicScreens() {
       gBlink = !gBlink;
       drawGift();
     }
+  } else if (mode == Mode::SETTINGS && setSel == SET_WIFI) {
+    if (now - lastDyn >= 250) {   // redessin seulement si le mode Wi-Fi ou l'adresse IP change
+      lastDyn = now;
+      if (wifiInfoSig() != wifiShownSig) showWifiSetting();
+    }
+    if (wifiScrollOn) wifiMarqueeTick(now);   // défilement SSID / IP (station connectée)
   } else if (mode == Mode::STATE) {
     if (now - lastDyn >= 500) { lastDyn = now; displayState(); }
   } else if (mode == Mode::GAME) {
@@ -1844,7 +2204,7 @@ bool isRinging() { return ringing || timerRinging; }   // alarme ou minuteur
 const char* statusName() {
   static const char* const M[] = {"off", "restart", "pokeball", "pet", "clock", "clockSet", "state",
                                   "gift", "settings", "settingsRel", "settingsDiff", "end", "game",
-                                  "alarm", "alarmSet", "timer", "timerSet"};
+                                  "alarm", "alarmSet", "timer", "timerSet", "tzone", "tzoneSet"};
   static char buf[48];
   snprintf(buf, sizeof(buf), "%s/%s", M[(int)mode], ST_NAMES[(int)st]);
   return buf;
@@ -1868,9 +2228,9 @@ void onEvent(Ev e) {
     return;
   }
   beep();   // bip à chaque appui de bouton (STEP_SIM / RESET exclus ci-dessus)
-  // Mode ÉCO : chaque appui repousse l'extinction déjà armée, pour que l'écran ne
-  // s'éteigne pas pendant qu'on s'en sert. Les modes qui désarment l'extinction (jeu,
-  // cadeau, réglages d'heure...) le font ensuite dans leur gestionnaire.
+  // Mode ÉCO : chaque appui repousse l'extinction déjà
+  // armée, pour que l'écran ne s'éteigne pas pendant qu'on s'en sert. Les modes qui désarment
+  // l'extinction (jeu, cadeau, réglages d'heure...) le font ensuite dans leur gestionnaire.
   if (D.eco && offAt) armScreenOff();
   switch (e) {
     case Ev::A: onA(); break;
@@ -1946,14 +2306,14 @@ void loop() {
   if (offAt && (int32_t)(now - offAt) >= 0 && mode != Mode::OFF) { switchOff(); }
   if (mode == Mode::PET || mode == Mode::STATE) lcd::setMenu(menuSel);
   else if (mode == Mode::CLOCK || mode == Mode::ALARM || mode == Mode::TIMER ||
-           mode == Mode::TIMER_SET) lcd::setMenu(0);
+           mode == Mode::TIMER_SET || mode == Mode::TZONE || mode == Mode::TZONE_SET) lcd::setMenu(0);
   else if (mode == Mode::GIFT) lcd::setMenu(1);
   else if (mode == Mode::GAME) lcd::setMenu(2);
   else if (mode == Mode::SETTINGS || mode == Mode::SETTINGS_REL || mode == Mode::SETTINGS_DIFF) lcd::setMenu(3);
   else if (mode != Mode::RESTART) lcd::setMenu(-1);
   // Date jj/mm/aa au-dessus de l'heure (écran horloge seulement), lue sur la même source
-  // que l'heure (rtc::epoch(), cache du RTC BM8563 via M5.Rtc). Texte recalculé quand le jour
-  // change (minuit, ou date réglée) ; lcd::setDate() ne redessine que si le texte a changé.
+  // que l'heure (rtc::epoch(), cache du RTC BM8563 via M5.Rtc). Texte recalculé quand le jour change
+  // (minuit, ou heure réglée) ; lcd::setDate() ne redessine que si le texte a changé.
   if (mode == Mode::CLOCK) {
     static uint32_t dateDay = UINT32_MAX;
     static char dateBuf[16];

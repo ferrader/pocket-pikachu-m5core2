@@ -61,9 +61,14 @@ void begin() {
   if (d.vol > 4) d.vol = 2;
   d.alarmVol   = prefs.isKey("alVol") ? prefs.getUChar("alVol", d.vol) : d.vol;
   d.timerMin   = prefs.getUShort("timerMin", 0);   // clé absente -> aucune durée
+  d.tzOffset   = prefs.getChar("tz", TZ_OFFSET_DEFAULT_H);   // clé absente -> UTC+1
   d.limitless  = prefs.getBool("lim", false);   // clé absente -> désactivé
   d.eco        = prefs.getBool("eco", true);    // clé absente -> mode ÉCO activé
   d.darkTheme  = prefs.getBool("thm", true);    // clé absente -> thème Dark
+  // Mode Wi-Fi : clé absente (anciens réglages) -> ancienne option booléenne "wfForce"
+  // (vraie -> ON, fausse ou absente -> AUTO).
+  if (prefs.isKey("wfMode")) d.wifiMode = prefs.getUChar("wfMode", WIFI_SET_AUTO);
+  else d.wifiMode = prefs.getBool("wfForce", false) ? WIFI_SET_ON : WIFI_SET_AUTO;
   if (d.difficulty > 2) d.difficulty = 1;
   if (d.bright > 3) d.bright = 0;   // valeur invalide -> 25 %
   if (d.vol > 4) d.vol = 2;         // valeur invalide -> 50 %
@@ -72,6 +77,9 @@ void begin() {
   if (d.alarmM > 59) d.alarmM = 0;
   if (d.alarmVol > 4) d.alarmVol = d.vol;   // valeur invalide -> volume général
   if (d.timerMin > TIMER_MAX_MIN) d.timerMin = 0;   // valeur invalide -> aucune durée
+  if (d.tzOffset < TZ_OFFSET_MIN_H || d.tzOffset > TZ_OFFSET_MAX_H)
+    d.tzOffset = TZ_OFFSET_DEFAULT_H;              // valeur invalide -> UTC+1
+  if (d.wifiMode >= WIFI_SET_COUNT) d.wifiMode = WIFI_SET_AUTO;   // valeur invalide -> AUTO
 }
 
 void saveNow() {
@@ -109,9 +117,11 @@ void saveNow() {
   prefs.putUChar("alM", d.alarmM);
   prefs.putUChar("alVol", d.alarmVol);
   prefs.putUShort("timerMin", d.timerMin);
+  prefs.putChar("tz", d.tzOffset);
   prefs.putBool("lim", d.limitless);
   prefs.putBool("eco", d.eco);
   prefs.putBool("thm", d.darkTheme);
+  prefs.putUChar("wfMode", d.wifiMode);
   dirty = false;
   lastCommit = millis();
 }
@@ -129,9 +139,11 @@ void resetAll() {
   const uint8_t alH = d.alarmH, alM = d.alarmM;
   const uint8_t alVol = d.alarmVol;
   const uint16_t tmMin = d.timerMin;   // dernière durée du minuteur : réglage de l'appareil
+  const int8_t tz = d.tzOffset;        // fuseau horaire : réglage de l'appareil
   const bool lim = d.limitless;   // réglage de l'appareil, conservé comme le volume
   const bool eco = d.eco;         // idem pour le mode ÉCO
   const bool thm = d.darkTheme;   // idem pour le thème de couleurs
+  const uint8_t wfm = d.wifiMode;   // idem pour le mode Wi-Fi
   prefs.clear();
   d = PetData();
   d.vol = vol;
@@ -141,9 +153,11 @@ void resetAll() {
   d.alarmM = alM;
   d.alarmVol = alVol;
   d.timerMin = tmMin;
+  d.tzOffset = tz;
   d.limitless = lim;
   d.eco = eco;
   d.darkTheme = thm;
+  d.wifiMode = wfm;
   saveNow();
 }
 }  // namespace storage

@@ -9,6 +9,7 @@
 #include "power.h"
 #include "rtc_clock.h"
 #include "storage.h"
+#include "wifi_config.h"
 
 // Console série (115200) pour tester sans marcher :
 //   s        : un pas          w : 25 pas espacés de 300 ms (marche)
@@ -112,7 +113,10 @@ void loop() {
 
   pet::loop();        // alarme vérifiée ici à chaque tour, écran allumé ou non
   storage::loop();
-  power::loop();
+  power::loop();      // coupe l'ampli après SPK_IDLE_OFF_MS de silence
+  wifi_config::loop(); // Wi-Fi selon la présence USB et la page WIFI MODE (non bloquant)
+  lcd::setWifi(wifi_config::staConnected());   // icône dessinée au prochain present() si l'état change
+  lcd::setWifiAp(wifi_config::apActive());     // icône point d'accès, même zone
 
   // Mode ÉCO : écran allumé sans contact depuis ECO_DIM_AFTER_MS -> luminosité réduite.
   if (eco && !lcd::isAsleep() && !lcd::isDimmed() && millis() - lastActivity >= ECO_DIM_AFTER_MS)
@@ -124,9 +128,10 @@ void loop() {
   power::setLowPower(lcd::isAsleep() || (eco && lcd::isDimmed()));
 
   // Pause de fin de boucle : delay(1) hors ÉCO ; ÉCO : light sleep (écran éteint, ou allumé si
-  // ECO_LIGHT_SLEEP_SCREEN_ON) quand rien n'est en cours (pas simulés, console, appui, alarme),
-  // sinon delay. Voir power::idle().
+  // ECO_LIGHT_SLEEP_SCREEN_ON) quand rien n'est en cours (pas simulés, console, appui, alarme,
+  // radio Wi-Fi allumée), sinon delay. Voir power::idle().
   const bool lightSleepOk = !pet::isRinging() && !input::busy() &&
-                            simSteps == 0 && !Serial.available();
+                            simSteps == 0 && !Serial.available() &&
+                            !wifi_config::active();   // radio allumée : pas de light sleep
   power::idle(eco, lightSleepOk, lcd::isAsleep());
 }

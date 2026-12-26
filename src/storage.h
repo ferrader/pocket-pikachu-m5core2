@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include "config.h"   // TZ_OFFSET_*
 
 // Données persistantes (équivalent localStorage + cookies de l'original)
 // Durée maximale du minuteur : 99 h 59 min.
@@ -37,14 +38,23 @@ struct PetData {
   // 0 = aucune durée réglée (premier usage) : le minuteur ne peut pas démarrer.
   // Clé NVS "timerMin" ; clé absente -> 0.
   uint16_t timerMin = 0;
+  // Fuseau horaire (page TIMEZONE du menu horloge) : décalage UTC en heures,
+  // TZ_OFFSET_MIN_H..TZ_OFFSET_MAX_H, utilisé par la synchronisation NTP (wifi_config.cpp).
+  // Clé NVS "tz" ; clé absente ou invalide -> TZ_OFFSET_DEFAULT_H (UTC+1).
+  int8_t   tzOffset = TZ_OFFSET_DEFAULT_H;
   // Mode « limitless » (page LIMITLESS des réglages) : plus d'objectif de pas, pas d'écran
   // de fin. Clé NVS "lim" ; clé absente (anciens réglages) -> désactivé.
   bool     limitless = false;
   // Mode ÉCO (page ECO des réglages) : clé NVS "eco" ; clé absente -> activé.
   bool     eco = true;
-  // Thème de couleurs (page THEME des réglages) : true « Dark » (fond noir), false « Color »
-  // (palette d'origine). Clé NVS "thm" ; clé absente -> Dark.
+  // Thème de couleurs (page THEME des réglages) : true « Dark » (fond noir),
+  // false « Color » (palette d'origine). Clé NVS "thm" ; clé absente -> Dark.
   bool     darkTheme = true;
+  // Mode Wi-Fi (page WIFI MODE des réglages) : WIFI_SET_AUTO (USB seul), WIFI_SET_OFF
+  // (jamais) ou WIFI_SET_ON (aussi sur batterie si > WIFI_FORCE_BATT_MIN_PCT), voir
+  // wifi_config.h. Clé NVS "wfMode" ; clé absente -> ancienne clé booléenne "wfForce"
+  // (vraie -> ON, sinon AUTO) ; valeur invalide -> AUTO.
+  uint8_t  wifiMode = WIFI_SET_AUTO;
 };
 
 namespace storage {
